@@ -1,0 +1,33 @@
+package app.shawer
+
+import app.shawer.core.Act
+import app.shawer.core.Eyes
+import app.shawer.core.Hand
+import app.shawer.core.Move
+import kotlinx.coroutines.flow.MutableStateFlow
+
+/** A gesture that was just understood. The number tells two equal ones in a row apart. */
+data class Cue(val move: Move, val act: Act, val number: Int)
+
+enum class Trouble { CAMERA, MODEL }
+
+data class Scene(
+    val running: Boolean = false,
+    /** Width over height of the camera picture. */
+    val aspect: Float = .75f,
+    val paused: Boolean = false,
+    val hand: Hand? = null,
+    val eyes: Eyes? = null,
+    val progress: Float = 0f,
+    val cue: Cue? = null,
+    val trouble: Trouble? = null,
+)
+
+/** What is happening right now, shared by the camera, the floating shadow and the app screen. */
+object Stage {
+    val scene = MutableStateFlow(Scene())
+    val puppeteerReady = MutableStateFlow(false)
+
+    /** While our own screen is open, gestures are shown but not carried out. */
+    @Volatile var rehearsal = false
+}
