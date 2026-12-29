@@ -4,6 +4,7 @@ import app.shawer.core.Act
 import app.shawer.core.Eyes
 import app.shawer.core.Hand
 import app.shawer.core.Move
+import app.shawer.core.Spot
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /** A gesture that was just understood. The number tells two equal ones in a row apart. */
@@ -28,6 +29,11 @@ object Stage {
     val scene = MutableStateFlow(Scene())
     val puppeteerReady = MutableStateFlow(false)
 
+    val spot = MutableStateFlow<Spot?>(null)
+
+    /** Gets the raw signs of the eyes during calibration. */
+    @Volatile var gazeListener: ((FloatArray) -> Unit)? = null
+
     /** While our own screen is open, gestures are shown but not carried out. */
-    @Volatile var rehearsal = false
+    val rehearsal = MutableStateFlow(false)
 }

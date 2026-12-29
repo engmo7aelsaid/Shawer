@@ -3,7 +3,7 @@ package app.shawer.core
 /** Eye scores from 0 to 1. Left and right are the person's own. */
 data class Eyes(
     val shutLeft: Float, val shutRight: Float,
-    val up: Float = 0f, val down: Float = 0f,
+    val up: Float = 0f, val down: Float = 0f, val brow: Float = 0f,
     val facing: Boolean = true,
 )
 
@@ -21,10 +21,11 @@ class EyeReader(private val patience: () -> Float = { 1f }) {
         }
     }
 
-    private enum class State { OPEN, SHUT, RIGHT, LEFT, UP, DOWN }
+    private enum class State { OPEN, SHUT, RIGHT, LEFT, UP, DOWN, BROW }
 
     private var restL = Rest(.45f); private var restR = Rest(.45f)
     private var restU = Rest(.45f); private var restD = Rest(.6f)
+    private var restB = Rest(.6f)
     private var state = State.OPEN
     private var since = 0L
     private var spent = false
@@ -33,8 +34,11 @@ class EyeReader(private val patience: () -> Float = { 1f }) {
     var progress = 0f
         private set
 
+    /** True while the lids or brows are doing something. */
+    val busy get() = state == State.SHUT || state == State.LEFT || state == State.RIGHT || state == State.BROW
+
     fun reset() {
-        restL = Rest(.45f); restR = Rest(.45f); restU = Rest(.45f); restD = Rest(.6f)
+        restL = Rest(.45f); restR = Rest(.45f); restU = Rest(.45f); restD = Rest(.6f); restB = Rest(.6f)
         state = State.OPEN; spent = false; last = -1; lastBlink = -10_000; progress = 0f
     }
 
@@ -50,13 +54,16 @@ class EyeReader(private val patience: () -> Float = { 1f }) {
         val r = restR.lift(eyes.shutRight, dt)
         val u = restU.lift(eyes.up, dt)
         val d = restD.lift(eyes.down, dt)
+        val b = restB.lift(eyes.brow, dt)
 
         val now = when {
             l > .42f && r > .42f && kotlin.math.abs(l - r) < .3f -> State.SHUT
             r > .42f && r - l > .28f -> State.RIGHT
             l > .42f && l - r > .28f -> State.LEFT
             l > .25f || r > .25f -> State.OPEN
+            // Brows also rise when the eyes look up, so the look wins.
             u > .4f -> State.UP
+            b > .38f -> State.BROW
             d > .45f -> State.DOWN
             else -> State.OPEN
         }
@@ -75,11 +82,12 @@ class EyeReader(private val patience: () -> Float = { 1f }) {
         }
         if (state == State.OPEN || spent) { progress = 0f; return null }
         val (move, hold) = when (state) {
-            State.SHUT -> Move.LONG_CLOSE to 800L
-            State.RIGHT -> Move.WINK_RIGHT to 260L
-            State.LEFT -> Move.WINK_LEFT to 260L
-            State.UP -> Move.LOOK_UP to 700L
-            else -> Move.LOOK_DOWN to 900L
+            State.SHUT -> Move.LONG_CLOSE to 480L
+            State.RIGHT -> Move.WINK_RIGHT to 130L
+            State.LEFT -> Move.WINK_LEFT to 130L
+            State.UP -> Move.LOOK_UP to 320L
+            State.BROW -> Move.BROW_UP to 100L
+            else -> Move.LOOK_DOWN to 600L
         }
         val need = (hold * patience()).toLong()
         progress = ((t - since).toFloat() / need).coerceIn(0f, 1f)

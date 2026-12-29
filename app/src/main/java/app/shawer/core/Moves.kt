@@ -5,7 +5,7 @@ enum class Move(val eye: Boolean = false) {
     POINT_UP, POINT_DOWN, POINT_RIGHT, POINT_LEFT,
     SWEEP_UP, SWEEP_DOWN, SWEEP_RIGHT, SWEEP_LEFT,
     PALM, FIST, VICTORY, THUMB_UP, THUMB_DOWN,
-    WINK_RIGHT(true), WINK_LEFT(true), LONG_CLOSE(true), DOUBLE_BLINK(true), LOOK_UP(true), LOOK_DOWN(true),
+    WINK_RIGHT(true), WINK_LEFT(true), LONG_CLOSE(true), DOUBLE_BLINK(true), LOOK_UP(true), LOOK_DOWN(true), BROW_UP(true),
 }
 
 /** What the phone does in return. */
@@ -13,8 +13,6 @@ enum class Act {
     NONE, NEXT, PREVIOUS, READ_DOWN, READ_UP, SWIPE_LEFT, SWIPE_RIGHT,
     PLAY_PAUSE, LIKE, SEEK_FORWARD, SEEK_BACK, VOLUME_UP, VOLUME_DOWN, BACK, HOME,
 }
-
-enum class Watch(val hand: Boolean, val eye: Boolean) { HAND(true, false), EYE(false, true), BOTH(true, true) }
 
 val defaultActs: Map<Move, Act> = mapOf(
     Move.POINT_UP to Act.NEXT,
@@ -36,4 +34,5 @@ val defaultActs: Map<Move, Act> = mapOf(
     Move.DOUBLE_BLINK to Act.NONE,
     Move.LOOK_UP to Act.NEXT,
     Move.LOOK_DOWN to Act.NONE,
+    Move.BROW_UP to Act.NEXT,
 )

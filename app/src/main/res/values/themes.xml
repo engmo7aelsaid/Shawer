@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="cloth">#FFB52E</color>
-    <color name="ink">#2B0F3A</color>
+    <color name="board">#0A4FA3</color>
+    <color name="ground">#E6EBF0</color>
     <style name="Theme.Shawer" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:windowBackground">@color/cloth</item>
+        <item name="android:windowBackground">@color/ground</item>
     </style>
 </resources>

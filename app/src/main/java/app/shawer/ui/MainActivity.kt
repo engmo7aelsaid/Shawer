@@ -11,7 +11,6 @@ import android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS
 import android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
-import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -33,13 +32,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge(
-            SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
-            SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-        )
+        enableEdgeToEdge()
         setContent {
-            Theatre(
-                cameraReady = camera.value,
+            Road(camera.value, Doors(
                 askCamera = {
                     ask.launch(buildList {
                         add(Manifest.permission.CAMERA)
@@ -50,7 +45,8 @@ class MainActivity : ComponentActivity() {
                 openAppPage = ::openAppPage,
                 start = { WatchService.start(this) },
                 stop = { WatchService.stop(this) },
-            )
+                resume = { WatchService.toggle(this) },
+            ))
         }
     }
 
@@ -61,13 +57,13 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         check()
-        Stage.rehearsal = true
+        Stage.rehearsal.value = true
         // Nobody touches the screen while practising.
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
     override fun onPause() {
-        Stage.rehearsal = false
+        Stage.rehearsal.value = false
         super.onPause()
     }
 }

@@ -2,7 +2,6 @@ package app.shawer.ui
 
 import app.shawer.core.Act
 import app.shawer.core.Move
-import app.shawer.core.Watch
 
 val Move.label get() = when (this) {
     Move.POINT_UP -> "الصباع لفوق"
@@ -22,8 +21,9 @@ val Move.label get() = when (this) {
     Move.WINK_LEFT -> "غمزة بالعين الشمال"
     Move.LONG_CLOSE -> "قفل العينين لحظة"
     Move.DOUBLE_BLINK -> "رمشتين ورا بعض"
-    Move.LOOK_UP -> "نظرة طويلة لفوق"
-    Move.LOOK_DOWN -> "نظرة طويلة لتحت"
+    Move.LOOK_UP -> "نظرة لفوق"
+    Move.LOOK_DOWN -> "نظرة لتحت"
+    Move.BROW_UP -> "رفع الحاجب"
 }
 
 val Act.label get() = when (this) {
@@ -63,4 +63,11 @@ val Act.short get() = when (this) {
     Act.HOME -> "الرئيسية"
 }
 
-val Watch.label get() = when (this) { Watch.HAND -> "الإيد"; Watch.EYE -> "العين"; Watch.BOTH -> "الاتنين" }
+
+/** The acts as the list shows them. */
+val actGroups = listOf(
+    "الفيديو والسكرول" to listOf(Act.NEXT, Act.PREVIOUS, Act.PLAY_PAUSE, Act.LIKE, Act.SEEK_FORWARD, Act.SEEK_BACK, Act.READ_DOWN, Act.READ_UP, Act.SWIPE_RIGHT, Act.SWIPE_LEFT),
+    "الصوت" to listOf(Act.VOLUME_UP, Act.VOLUME_DOWN),
+    "التليفون" to listOf(Act.BACK, Act.HOME),
+    "إيقاف الحركة" to listOf(Act.NONE),
+)

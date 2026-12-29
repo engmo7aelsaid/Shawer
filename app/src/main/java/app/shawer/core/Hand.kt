@@ -37,6 +37,9 @@ class Hand(val joints: List<Pt>) {
         return tip > mid * 1.08f && straightness(knuckle, knuckle + 1, knuckle + 3) > 145f
     }
 
+    /** Thumb tip to index tip, in palms. Near zero when they touch. */
+    val pinch get() = (joints[4] - joints[8]).length / palm
+
     /** The still shape this hand makes, or null when it is none of ours. */
     fun shape(): Move? {
         if (palm < MIN_PALM) return null
@@ -127,6 +130,7 @@ class HandReader(private val patience: () -> Float = { 1f }) {
     private var arrived = -1L
     private var quietUntil = 0L
     private var palmSpent = false
+    private var settled = false
     private val trail = ArrayDeque<Seen>()
 
     /** How far the current hold has come, 0 to 1. */
@@ -134,7 +138,7 @@ class HandReader(private val patience: () -> Float = { 1f }) {
         private set
 
     fun reset() {
-        shape = null; firedAt = -1; arrived = -1; palmSpent = false; progress = 0f; trail.clear()
+        shape = null; firedAt = -1; arrived = -1; palmSpent = false; settled = false; progress = 0f; trail.clear()
     }
 
     fun read(t: Long, hand: Hand?): Move? {
@@ -149,16 +153,16 @@ class HandReader(private val patience: () -> Float = { 1f }) {
         if (now == Move.PALM) sweep(t, hand)?.let { return it } else if (now != null) trail.clear()
 
         if (now == null || now != shape) {
-            if (shape != null && t - lastSeen <= GRACE) return null
+            // A real change of shape shows at once. An unreadable frame gets more patience.
+            if (shape != null && t - lastSeen <= if (now == null) GRACE else 45L) return null
             shape = now; since = t; lastSeen = t; origin = hand.center; firedAt = -1; progress = 0f
             if (now != Move.PALM) palmSpent = false
             return null
         }
         lastSeen = t
-        if (now == Move.PALM) {
-            if (palmSpent) { progress = 0f; return null }
-            if ((hand.center - origin).length > hand.palm * 0.45f) { origin = hand.center; since = t }
-        }
+        if (now == Move.PALM && palmSpent) { progress = 0f; return null }
+        // A hand on its way somewhere passes through shapes it does not mean.
+        if (firedAt < 0 && (hand.center - origin).length > hand.palm * 0.4f) { origin = hand.center; since = t }
         if (t < quietUntil) { since = t; return null }
 
         val need = (hold(now) * patience()).toLong()
@@ -177,13 +181,18 @@ class HandReader(private val patience: () -> Float = { 1f }) {
     }
 
     private fun sweep(t: Long, hand: Hand): Move? {
-        // Raising a hand into view is not a sweep. It has to be there first.
-        if (t - arrived < 250) return null
         trail.addLast(Seen(t, hand.center))
-        while (t - trail.first().t > 450) trail.removeFirst()
+        while (t - trail.first().t > 400) trail.removeFirst()
         if (t < quietUntil) return null
+        // Raising a hand into view is not a sweep. It has to come to rest for a moment first.
+        if (!settled) {
+            val before = trail.lastOrNull { t - it.t >= 90 } ?: return null
+            if ((hand.center - before.at).length > hand.palm * 0.2f) return null
+            settled = true
+            trail.clear(); trail.addLast(Seen(t, hand.center))
+        }
         val path = hand.center - trail.first().at
-        if (path.length < hand.palm * 1.3f) return null
+        if (path.length < hand.palm * 0.9f) return null
         val move = when (heading(path, 1.7f)) {
             Heading.UP -> Move.SWEEP_UP
             Heading.DOWN -> Move.SWEEP_DOWN
@@ -192,24 +201,25 @@ class HandReader(private val patience: () -> Float = { 1f }) {
             null -> return null
         }
         // The hand has to travel back, and that must not count as the opposite sweep.
-        quietUntil = t + 1000
+        quietUntil = t + 800
         palmSpent = true
+        settled = false
         trail.clear()
         shape = Move.PALM; lastSeen = t; progress = 0f
         return move
     }
 
     private fun hold(m: Move) = when (m) {
-        Move.PALM -> 600L
-        Move.FIST -> 800L
-        Move.VICTORY -> 500L
-        Move.THUMB_UP, Move.THUMB_DOWN -> 450L
-        else -> 320L
+        Move.PALM -> 380L
+        Move.FIST -> 350L
+        Move.VICTORY -> 200L
+        Move.THUMB_UP, Move.THUMB_DOWN -> 200L
+        else -> 110L
     }
 
     private fun repeat(m: Move) = when (m) {
-        Move.POINT_UP, Move.POINT_DOWN, Move.POINT_LEFT, Move.POINT_RIGHT -> 1400L
-        Move.THUMB_UP, Move.THUMB_DOWN -> 450L
+        Move.POINT_UP, Move.POINT_DOWN, Move.POINT_LEFT, Move.POINT_RIGHT -> 1200L
+        Move.THUMB_UP, Move.THUMB_DOWN -> 350L
         else -> 0L
     }
 

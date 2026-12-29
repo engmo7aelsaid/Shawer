@@ -62,5 +62,5 @@ class SeerTest {
         assertNull(shape(blank)); assertNull(eyes(blank))
     }
 
-    private fun eyes(b: Bitmap): Eyes? = Seer(inst.targetContext).use { it.eyes(b, 1) }
+    private fun eyes(b: Bitmap): Eyes? = Seer(inst.targetContext).use { it.face(b, 1)?.eyes }
 }

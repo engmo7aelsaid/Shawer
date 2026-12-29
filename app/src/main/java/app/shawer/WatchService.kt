@@ -10,14 +10,21 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CaptureRequest
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.util.Log
+import android.util.Range
 import android.util.Size
 import android.view.Display
+import androidx.annotation.OptIn
+import androidx.camera.camera2.interop.Camera2Interop
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
@@ -29,21 +36,28 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
 import app.shawer.core.Act
 import app.shawer.core.EyeReader
+import app.shawer.core.FingerPointer
+import app.shawer.core.GazePointer
 import app.shawer.core.HandReader
 import app.shawer.core.Move
 import app.shawer.ui.MainActivity
 import kotlinx.coroutines.flow.update
+import java.util.concurrent.Callable
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /** Keeps the front camera open while other apps are used, and turns what it sees into cues. */
 class WatchService : LifecycleService() {
     private val worker = Executors.newSingleThreadExecutor()
+    private val faceWorker = Executors.newSingleThreadExecutor()
     private var provider: ProcessCameraProvider? = null
     private var analysis: ImageAnalysis? = null
     private var screenOn = true
 
     // Used on the worker only.
     private val seer by lazy { Seer(this) }
+    private val finger = FingerPointer()
+    private val gaze = GazePointer()
     private val handReader = HandReader { Prefs.now.pace.factor }
     private val eyeReader = EyeReader { Prefs.now.pace.factor }
     private var lastFrame = 0L
@@ -93,6 +107,10 @@ class WatchService : LifecycleService() {
             return START_NOT_STICKY
         }
         Stage.scene.value = Scene(running = true)
+        // Loading the models takes the longest, so it starts before the camera does.
+        val s = Prefs.now
+        if (s.hand) worker.execute { try { seer.readyHands() } catch (e: Throwable) { fail(Trouble.MODEL, e) } }
+        if (s.face) faceWorker.execute { try { seer.readyFaces() } catch (e: Throwable) { fail(Trouble.MODEL, e) } }
         val coming = ProcessCameraProvider.getInstance(this)
         coming.addListener({
             try { provider = coming.get(); refresh() } catch (e: Exception) { fail(Trouble.CAMERA, e) }
@@ -100,20 +118,31 @@ class WatchService : LifecycleService() {
         return START_NOT_STICKY
     }
 
+    /** The steadiest 30 pictures a second the front camera offers. In the dark it would otherwise slow down and lag. */
+    private fun quickest(): Range<Int>? = try {
+        val cameras = getSystemService(CameraManager::class.java)
+        cameras.cameraIdList.map(cameras::getCameraCharacteristics)
+            .firstOrNull { it[CameraCharacteristics.LENS_FACING] == CameraCharacteristics.LENS_FACING_FRONT }
+            ?.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+            ?.filter { it.upper == 30 }?.maxByOrNull { it.lower }
+    } catch (e: Exception) { Log.w(TAG, "No frame rates", e); null }
+
     /** Opens the camera when it is needed, and closes it when paused or when the screen is off. */
+    @OptIn(ExperimentalCamera2Interop::class)
     private fun refresh() {
         val cameras = provider ?: return
         val wanted = screenOn && Stage.scene.value.running && !Stage.scene.value.paused
-        if (!wanted) { cameras.unbindAll(); analysis = null; return }
+        if (!wanted) { cameras.unbindAll(); analysis = null; Stage.spot.value = null; return }
         if (analysis != null) return
         val sizes = ResolutionSelector.Builder().setResolutionStrategy(
             ResolutionStrategy(Size(640, 480), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)).build()
-        val use = ImageAnalysis.Builder()
+        val plan = ImageAnalysis.Builder()
             .setResolutionSelector(sizes)
             .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
             .setOutputImageRotationEnabled(true)
             .setTargetRotation(rotation())
-            .build()
+        quickest()?.let { Camera2Interop.Extender(plan).setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, it) }
+        val use = plan.build()
         use.setAnalyzer(worker, ::look)
         try {
             cameras.unbindAll()
@@ -130,8 +159,8 @@ class WatchService : LifecycleService() {
 
     private fun look(proxy: ImageProxy) = proxy.use {
         val t = SystemClock.uptimeMillis()
-        // 15 looks a second while something is in view, 6 while nothing is, to spare the battery.
-        val gap = if (t - lastFound < 4000) 60 else 160
+        // Every picture counts while something is in view. With nothing there, 10 looks a second spare the battery.
+        val gap = if (t - lastFound < 4000) 1 else 100
         if (t - lastFrame < gap || Stage.scene.value.paused) return@use
         lastFrame = t
         try {
@@ -141,31 +170,64 @@ class WatchService : LifecycleService() {
 
     private fun see(frame: Bitmap, t: Long) {
         val s = Prefs.now
-        val hand = if (s.watch.hand) seer.hand(frame, t) else null
-        val eyes = if (s.watch.eye) seer.eyes(frame, t) else null
-        if (hand != null || eyes != null) lastFound = t
-        val byHand = handReader.read(t, hand)
+        val learning = Stage.gazeListener
+        val byFinger = s.pointer && s.aim == Aim.FINGER && learning == null
+        // Calibration is done upright, so it holds only while the phone is upright.
+        val model = s.gaze.takeIf { s.pointer && s.aim == Aim.EYE && learning == null && frame.height > frame.width }
+        val wantFace = s.face || model != null || learning != null
+        val facing = if (wantFace) faceWorker.submit(Callable { seer.face(frame, t) }) else null
+        val hand = if (s.hand || byFinger) seer.hand(frame, t) else null
+        val face = facing?.get()
+        if (hand != null || face != null) lastFound = t
+        val aspect = frame.width.toFloat() / frame.height
+
+        if (learning != null) {
+            face?.takeIf { it.eyes.facing && maxOf(it.eyes.shutLeft, it.eyes.shutRight) < .6f }?.let { learning(it.signs) }
+            Stage.scene.update { if (it.running) it.copy(aspect = aspect, hand = null, eyes = face?.eyes, progress = 0f) else it }
+            return
+        }
+
+        var spot = if (byFinger) finger.read(t, hand, aspect, s.dwell) else { finger.reset(); null }
+        val byHand = handReader.read(t, hand.takeIf { s.hand && !finger.engaged })
         // A raised hand often covers an eye, so the hand has the last word.
-        val byEye = eyeReader.read(t, eyes.takeIf { hand == null })
+        var byEye = eyeReader.read(t, face?.eyes.takeIf { hand == null })
+        if (model != null) {
+            val steady = face?.eyes?.facing == true
+            spot = gaze.read(t, if (steady) model.look(face.signs) else null, eyeReader.busy, byEye == Move.BROW_UP, s.dwell)
+            // Looking around moves the pointer here, and the brows press.
+            if (byEye == Move.BROW_UP || byEye == Move.LOOK_UP || byEye == Move.LOOK_DOWN) byEye = null
+        } else gaze.reset()
+        if (!s.face) byEye = null
+
         val move = byHand ?: byEye
         val cue = move?.let { Cue(it, s.acts[it] ?: Act.NONE, ++cues) }
         Stage.scene.update {
             if (!it.running || it.paused) it
-            else it.copy(aspect = frame.width.toFloat() / frame.height, hand = hand, eyes = eyes, progress = maxOf(handReader.progress, eyeReader.progress), cue = cue ?: it.cue)
+            else it.copy(aspect = aspect, hand = hand, eyes = face?.eyes, cue = cue ?: it.cue,
+                progress = maxOf(handReader.progress, if (s.face) eyeReader.progress else 0f))
         }
-        if (cue != null) mainExecutor.execute { play(cue) }
+        val at = spot
+        mainExecutor.execute {
+            val going = Stage.scene.value.run { running && !paused }
+            Stage.spot.value = at.takeIf { going }
+            if (going && at?.tapped == true) { buzz(35); PuppeteerService.instance?.press(at.x, at.y) }
+            if (cue != null) play(cue)
+        }
+        if (BuildConfig.DEBUG && t % 30 == 0L) Log.d(TAG, "look took ${SystemClock.uptimeMillis() - t} ms")
+    }
+
+    private fun buzz(ms: Long) {
+        if (!Prefs.now.buzz) return
+        @Suppress("DEPRECATION")
+        getSystemService(Vibrator::class.java)?.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE))
     }
 
     private fun play(cue: Cue) {
-        if (BuildConfig.DEBUG) Log.i(TAG, "cue ${cue.move} -> ${cue.act} rehearsal=${Stage.rehearsal}")
+        if (BuildConfig.DEBUG) Log.i(TAG, "cue ${cue.move} -> ${cue.act} rehearsal=${Stage.rehearsal.value}")
         val s = Stage.scene.value
-        if (!s.running || s.paused || cue.act == Act.NONE && !Stage.rehearsal) return
-        if (Prefs.now.buzz) {
-            @Suppress("DEPRECATION")
-            getSystemService(Vibrator::class.java)?.vibrate(
-                VibrationEffect.createOneShot(if (cue.move == Move.LONG_CLOSE) 90 else 35, VibrationEffect.DEFAULT_AMPLITUDE))
-        }
-        if (!Stage.rehearsal) PuppeteerService.instance?.perform(cue.act)
+        if (!s.running || s.paused || cue.act == Act.NONE && !Stage.rehearsal.value) return
+        buzz(if (cue.move == Move.LONG_CLOSE) 90 else 35)
+        if (!Stage.rehearsal.value) PuppeteerService.instance?.perform(cue.act)
     }
 
     private fun note(): Notification {
@@ -189,8 +251,9 @@ class WatchService : LifecycleService() {
         provider?.unbindAll()
         unregisterReceiver(screen)
         getSystemService(DisplayManager::class.java).unregisterDisplayListener(turning)
-        worker.execute { seer.close() }
+        worker.execute { faceWorker.shutdown(); faceWorker.awaitTermination(2, TimeUnit.SECONDS); seer.close() }
         worker.shutdown()
+        Stage.spot.value = null
         Stage.scene.update { Scene(trouble = it.trouble) }
         super.onDestroy()
     }

@@ -3,16 +3,26 @@ package app.shawer
 import android.content.Context
 import android.content.SharedPreferences
 import app.shawer.core.Act
+import app.shawer.core.GazeModel
 import app.shawer.core.Move
-import app.shawer.core.Watch
 import app.shawer.core.defaultActs
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
-enum class Pace(val factor: Float) { FAST(.65f), NORMAL(1f), CALM(1.6f) }
+enum class Pace(val factor: Float) { FAST(.6f), NORMAL(1f), CALM(2.2f) }
+
+enum class Aim { FINGER, EYE }
 
 data class Settings(
-    val watch: Watch = Watch.HAND,
+    val hand: Boolean = true,
+    val face: Boolean = false,
+    /** The pointer on the screen, and what moves it. */
+    val pointer: Boolean = false,
+    val aim: Aim = Aim.FINGER,
+    val dwell: Boolean = false,
+    val gaze: GazeModel? = null,
+    /** How far off the pointer usually was at calibration, as a fraction of the screen. */
+    val gazeMiss: Float = 1f,
     val acts: Map<Move, Act> = defaultActs,
     val pace: Pace = Pace.NORMAL,
     val buzz: Boolean = true,
@@ -40,7 +50,14 @@ object Prefs {
     fun load(context: Context) {
         store = context.getSharedPreferences("shawer", Context.MODE_PRIVATE)
         flow.value = Settings(
-            watch = pick("watch", Watch.HAND),
+            // Version 1.0 kept one choice called watch.
+            hand = store.getBoolean("hand", store.getString("watch", "HAND") != "EYE"),
+            face = store.getBoolean("face", store.getString("watch", "HAND") != "HAND"),
+            pointer = store.getBoolean("pointer", false),
+            aim = pick("aim", Aim.FINGER),
+            dwell = store.getBoolean("dwell", false),
+            gaze = GazeModel.parse(store.getString("gaze", null)),
+            gazeMiss = store.getFloat("gazeMiss", 1f),
             acts = defaultActs.mapValues { (m, a) -> pick("act.$m", a) },
             pace = pick("pace", Pace.NORMAL),
             buzz = store.getBoolean("buzz", true),
@@ -51,7 +68,9 @@ object Prefs {
     fun save(s: Settings) {
         flow.value = s
         store.edit {
-            putString("watch", s.watch.name); putString("pace", s.pace.name)
+            putBoolean("hand", s.hand); putBoolean("face", s.face); putString("pace", s.pace.name)
+            putBoolean("pointer", s.pointer); putString("aim", s.aim.name); putBoolean("dwell", s.dwell)
+            putString("gaze", s.gaze?.write()); putFloat("gazeMiss", s.gazeMiss)
             putBoolean("buzz", s.buzz); putBoolean("bubble", s.bubble)
             for ((m, a) in s.acts) putString("act.$m", a.name)
         }
