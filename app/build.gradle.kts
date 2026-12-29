@@ -34,7 +34,8 @@ android {
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.findByName("release")
-            ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+            // -PforEmulator makes the same shrunk build for trying on a computer.
+            ndk { abiFilters += if (providers.gradleProperty("forEmulator").isPresent) listOf("x86_64") else listOf("arm64-v8a", "armeabi-v7a") }
         }
         debug { ndk { abiFilters += listOf("x86_64", "arm64-v8a") } }
     }
