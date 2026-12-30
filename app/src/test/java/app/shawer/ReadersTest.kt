@@ -59,6 +59,26 @@ class ReadersTest {
         assertEquals(listOf(Move.WINK_RIGHT), eyes(1000 to open, 600 to Eyes(.25f, .8f), 500 to open))
         assertEquals(listOf(Move.WINK_LEFT), eyes(1000 to open, 600 to Eyes(.8f, .25f), 500 to open))
     }
+    /** One lid drops first or rises last. That is a blink, not a wink, even when it is slow. */
+    @Test fun crookedBlinksAreNotWinks() {
+        val right = Eyes(.2f, .8f); val left = Eyes(.8f, .2f); val shut = Eyes(.8f, .8f)
+        for (lag in listOf(33, 66, 100, 165)) for (first in listOf(right, left)) for (after in listOf(right, left))
+            assertEquals("$lag", emptyList<Move>(), eyes(1000 to open, lag to first, 130 to shut, lag * 2 to after, 800 to open))
+        assertEquals(emptyList<Move>(), eyes(1000 to open, 100 to right, 400 to shut, 700 to right, 800 to open))
+    }
+    @Test fun ordinaryClosingDoesNothing() {
+        for (ms in listOf(100, 250, 400, 600, 800)) assertEquals("$ms", emptyList<Move>(), eyes(1000 to open, ms to Eyes(.85f, .8f), 1000 to open))
+    }
+    @Test fun naturalDoubleBlinkDoesNothing() =
+        assertEquals(emptyList<Move>(), eyes(1000 to open, 120 to Eyes(.8f, .8f), 150 to open, 120 to Eyes(.8f, .8f), 800 to open))
+    @Test fun lookingDownIsNotClosing() = assertEquals(emptyList<Move>(), eyes(1000 to open, 3000 to Eyes(.52f, .5f), 800 to open))
+    @Test fun aWinkMaySqueezeTheOtherEye() = assertEquals(listOf(Move.WINK_LEFT), eyes(1000 to open, 500 to Eyes(.85f, .45f), 500 to open))
+    @Test fun theFastestPaceStillIgnoresBlinks() {
+        val r = EyeReader { .6f }; var t = 0L; val out = ArrayList<Move>()
+        for ((ms, e) in listOf(1000 to open, 100 to Eyes(.2f, .8f), 300 to Eyes(.8f, .8f), 150 to Eyes(.2f, .8f), 1000 to open, 600 to Eyes(.8f, .8f), 800 to open)) { val end = t + ms; while (t < end) { r.read(t, e)?.let(out::add); t += 33 } }
+        assertEquals(emptyList<Move>(), out)
+    }
+
     @Test fun longCloseIsOneMove() = assertEquals(listOf(Move.LONG_CLOSE), eyes(1000 to open, 3000 to Eyes(.85f, .8f), 500 to open))
     @Test fun doubleBlink() =
         assertEquals(listOf(Move.DOUBLE_BLINK), eyes(1000 to open, 200 to Eyes(.8f, .8f), 200 to open, 200 to Eyes(.8f, .8f), 800 to open))
@@ -84,7 +104,7 @@ class ReadersTest {
         for (m in listOf(Move.THUMB_UP, Move.THUMB_DOWN, Move.VICTORY)) assertTrue("$m ${first(m)}", first(m) <= 231)
         assertTrue(first(Move.PALM) <= 400)
         val e = EyeReader(); for (t in 0..990 step 33) e.read(t.toLong(), open)
-        assertTrue((1023..2000 step 33).first { e.read(it.toLong(), Eyes(.2f, .8f)) != null } - 1023 <= 165)
+        assertTrue((1023..2000 step 33).first { e.read(it.toLong(), Eyes(.2f, .8f)) != null } - 1023 <= 265)
     }
     @Test fun changingShapeIsQuickToo() {
         val r = HandReader(); for (t in 0..990 step 33) r.read(t.toLong(), Hand.of(Move.FIST))
