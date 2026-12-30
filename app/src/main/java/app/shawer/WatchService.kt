@@ -56,13 +56,15 @@ class WatchService : LifecycleService() {
 
     // Used on the worker only.
     private val seer by lazy { Seer(this) }
-    private val finger = FingerPointer()
-    private val gaze = GazePointer()
+    private val finger = FingerPointer { Prefs.now.touch.grip }
+    private val gaze = GazePointer { Prefs.now.touch.grip }
     private val handReader = HandReader { Prefs.now.pace.factor }
     private val eyeReader = EyeReader { Prefs.now.pace.factor }
     private var lastFrame = 0L
     private var lastFound = 0L
+    private var lastHand = -10_000L
     private var cues = 0
+    private var looks = 0
 
     private val screen = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
@@ -158,7 +160,8 @@ class WatchService : LifecycleService() {
     }
 
     private fun look(proxy: ImageProxy) = proxy.use {
-        val t = SystemClock.uptimeMillis()
+        // The moment the picture was taken, not the moment it got here: speeds come out right even when the phone is busy.
+        val t = maxOf(proxy.imageInfo.timestamp / 1_000_000, lastFrame + 1)
         // Every picture counts while something is in view. With nothing there, 10 looks a second spare the battery.
         val gap = if (t - lastFound < 4000) 1 else 100
         if (t - lastFrame < gap || Stage.scene.value.paused) return@use
@@ -169,16 +172,20 @@ class WatchService : LifecycleService() {
     }
 
     private fun see(frame: Bitmap, t: Long) {
+        val began = SystemClock.uptimeMillis()
         val s = Prefs.now
         val learning = Stage.gazeListener
         val byFinger = s.pointer && s.aim == Aim.FINGER && learning == null
         // Calibration is done upright, so it holds only while the phone is upright.
         val model = s.gaze.takeIf { s.pointer && s.aim == Aim.EYE && learning == null && frame.height > frame.width }
         val wantFace = s.face || model != null || learning != null
-        val facing = if (wantFace) faceWorker.submit(Callable { seer.face(frame, t) }) else null
-        val hand = if (s.hand || byFinger) seer.hand(frame, t) else null
+        // While a hand is in view the face has no say, unless the eyes move the pointer. Skipping it frees the phone for the hand.
+        val needFace = wantFace && (model != null || learning != null || t - lastHand > 300)
+        val facing = if (needFace) faceWorker.submit(Callable { seer.face(frame, t) }) else null
+        val hand = if (s.hand || byFinger || model != null) seer.hand(frame, t) else null
         val face = facing?.get()
         if (hand != null || face != null) lastFound = t
+        if (hand != null) lastHand = t
         val aspect = frame.width.toFloat() / frame.height
 
         if (learning != null) {
@@ -187,14 +194,14 @@ class WatchService : LifecycleService() {
             return
         }
 
-        var spot = if (byFinger) finger.read(t, hand, aspect, s.dwell) else { finger.reset(); null }
-        val byHand = handReader.read(t, hand.takeIf { s.hand && !finger.engaged })
+        var spot = if (byFinger) finger.read(t, hand, aspect) else { finger.reset(); null }
+        val byHand = handReader.read(t, hand.takeIf { s.hand && !finger.engaged && model == null })
         // A raised hand often covers an eye, so the hand has the last word.
-        var byEye = eyeReader.read(t, face?.eyes.takeIf { hand == null })
+        var byEye = eyeReader.read(t, face?.eyes.takeIf { hand == null || model != null })
         if (model != null) {
             val steady = face?.eyes?.facing == true
-            spot = gaze.read(t, if (steady) model.look(face.signs) else null, eyeReader.busy, byEye == Move.BROW_UP, s.dwell)
-            // Looking around moves the pointer here, and the brows press.
+            spot = gaze.read(t, if (steady) model.look(face.signs) else null, eyeReader.busy, hand)
+            // Looking around moves the pointer here, and the brows follow the eyes.
             if (byEye == Move.BROW_UP || byEye == Move.LOOK_UP || byEye == Move.LOOK_DOWN) byEye = null
         } else gaze.reset()
         if (!s.face) byEye = null
@@ -210,10 +217,10 @@ class WatchService : LifecycleService() {
         mainExecutor.execute {
             val going = Stage.scene.value.run { running && !paused }
             Stage.spot.value = at.takeIf { going }
-            if (going && at?.tapped == true) { buzz(35); PuppeteerService.instance?.press(at.x, at.y) }
+            if (going && at?.tapped == true) { if (BuildConfig.DEBUG) Log.i(TAG, "press ${at.x} ${at.y}"); buzz(35); PuppeteerService.instance?.press(at.x, at.y) }
             if (cue != null) play(cue)
         }
-        if (BuildConfig.DEBUG && t % 30 == 0L) Log.d(TAG, "look took ${SystemClock.uptimeMillis() - t} ms")
+        if (BuildConfig.DEBUG && ++looks % 30 == 0) Log.d(TAG, "look took ${SystemClock.uptimeMillis() - began} ms, pinch ${hand?.pinch} gap ${hand?.gap} out ${hand?.indexOut}")
     }
 
     private fun buzz(ms: Long) {

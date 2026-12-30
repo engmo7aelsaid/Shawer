@@ -98,32 +98,97 @@ class ReadersTest {
         assertEquals(listOf(Move.LOOK_UP), eyes(1000 to open, 600 to open.copy(brow = .7f, up = .8f), 600 to open))
     }
 
-    private fun pointer(x: Float, y: Float, pinched: Boolean = false): Hand {
+    /** The index fingertip at a place, with the thumb some palms away from it. */
+    private fun pointer(x: Float, y: Float, apart: Float = 1f, deep: List<Pt3>? = null): Hand {
         val h = Hand.of(Move.POINT_UP).joints.map { it * .35f }
         val d = Pt(x, y) - h[8]
         val at = h.map { it + d }.toMutableList()
-        if (pinched) at[4] = at[8] + Pt(.01f, .01f)
-        return Hand(at)
+        at[4] = at[8] + Pt(0f, apart * Hand(at).palm)
+        return Hand(at, deep)
     }
-    @Test fun fingerMovesAndPinchPressesOnceInPlace() {
-        val p = FingerPointer(); var t = 0L; val taps = ArrayList<Spot>()
-        fun go(n: Int, h: (Int) -> Hand) { repeat(n) { i -> p.read(t, h(i), .75f, false)?.let { if (it.tapped) taps += it }; t += 33 } }
+    /** Feeds hands 33 ms apart and collects the presses. */
+    private class Run(val p: FingerPointer = FingerPointer()) {
+        var t = 1000L; val taps = ArrayList<Spot>(); var last: Spot? = null
+        fun go(n: Int, h: (Int) -> Hand?) { repeat(n) { i -> last = p.read(t, h(i), .75f); last?.let { if (it.tapped) taps += it }; t += 33 } }
+    }
+    @Test fun fingerMovesAndPinchPressesOnceInPlace() = Run().run {
         go(30) { pointer(.375f, .38f) }
-        go(10) { pointer(.375f, .44f, pinched = true) }
-        assertEquals(1, taps.size); assertEquals(.5f, taps[0].x, .02f); assertEquals(.5f, taps[0].y, .02f)
-        go(10) { pointer(.5f, .38f) }; go(5) { pointer(.5f, .38f, pinched = true) }
+        // The tip sinks towards the thumb as the fingers close. The press still lands where it aimed.
+        go(5) { pointer(.375f, .38f + it * .015f, 1f - it * .2f) }
+        go(40) { pointer(.375f, .455f, .1f) }
+        assertEquals(1, taps.size); assertEquals(.5f, taps[0].x, .02f); assertEquals(.5f, taps[0].y, .03f)
+        go(10) { pointer(.5f, .38f) }; go(5) { pointer(.5f, .38f, .1f) }; go(3) { pointer(.5f, .38f) }
         assertEquals(2, taps.size); assertTrue(taps[1].x > .7f)
     }
+    @Test fun pinchPressesQuickly() = Run().run {
+        go(20) { pointer(.4f, .4f) }; go(4) { pointer(.4f, .4f, .1f) }
+        // It could still turn into a fist.
+        assertEquals(0, taps.size)
+        go(1) { pointer(.4f, .4f) }
+        assertEquals(1, taps.size)
+        // With the other fingers out nothing else it could be, so it is quicker.
+        fun ok(apart: Float): Hand { val j = moved(.2f, .2f).joints.toMutableList(); j[4] = j[8] + Pt(0f, apart * Hand(j).palm); return Hand(j) }
+        go(20) { pointer(.4f, .4f) }; go(3) { ok(.8f) }; go(3) { ok(.1f) }
+        assertEquals(2, taps.size)
+    }
+    @Test fun onlyAPinchPresses() = Run().run {
+        go(150) { pointer(.4f, .4f) }                                       // resting for five seconds
+        go(60) { pointer(.4f, .4f, .5f) }                                   // near, not touching
+        go(60) { pointer(.4f + .1f * kotlin.math.sin(it / 5f), .4f) }       // wandering
+        for (m in still) { go(20) { moved(.3f, .3f).let { _ -> Hand(Hand.of(m).joints.map { j -> j * .35f + Pt(.2f, .2f) }) } }; go(15) { pointer(.4f, .4f) } }
+        go(20) { null }; go(20) { pointer(.4f, .4f) }
+        assertEquals(0, taps.size)
+    }
+    @Test fun oneBadReadingDoesNotPress() = Run().run {
+        go(20) { pointer(.4f, .4f) }; go(1) { pointer(.4f, .4f, .05f) }; go(20) { pointer(.4f, .4f) }
+        assertEquals(0, taps.size)
+    }
+    @Test fun aClosedHandComingBackDoesNotPress() = Run().run {
+        go(20) { pointer(.4f, .4f) }; go(6) { pointer(.4f, .4f, .1f) }; go(3) { pointer(.4f, .4f) }; assertEquals(1, taps.size)
+        go(9) { null }; go(20) { pointer(.4f, .4f, .1f) }
+        assertEquals(1, taps.size)
+    }
+    @Test fun fingersThatOnlyCoverEachOtherDoNotPress() = Run().run {
+        // Touching in the picture, while in depth the tips are a whole palm apart.
+        val far = List(21) { Pt3(0f, 0f, 0f) }.toMutableList()
+        far[9] = Pt3(0f, -.09f, 0f); far[5] = Pt3(.02f, -.09f, 0f); far[8] = Pt3(.02f, -.17f, 0f); far[4] = Pt3(.02f, -.17f, -.08f)
+        go(20) { pointer(.4f, .4f) }; go(20) { pointer(.4f, .4f, .05f, far) }
+        assertEquals(0, taps.size)
+    }
+    @Test fun aFlyingHandDoesNotPress() = Run().run {
+        go(20) { pointer(.2f, .4f) }; go(5) { pointer(.2f + it * .06f, .4f, .1f) }
+        assertEquals(0, taps.size)
+    }
+    @Test fun theStrictChoiceWantsTheOtherFingersOut() {
+        fun taps(touch: Touch) = Run(FingerPointer { touch.grip }).run { go(20) { pointer(.4f, .4f) }; go(10) { pointer(.4f, .4f, .2f) }; go(5) { pointer(.4f, .4f) }; taps.size }
+        assertEquals(1, taps(Touch.LIGHT)); assertEquals(1, taps(Touch.NORMAL)); assertEquals(0, taps(Touch.FIRM))
+    }
     @Test fun palmGivesTheHandBack() {
-        val p = FingerPointer(); for (t in 0..500 step 33) p.read(t.toLong(), pointer(.4f, .4f), .75f, false)
+        val r = Run(); r.go(16) { pointer(.4f, .4f) }
+        assertTrue(r.p.engaged)
+        r.go(10) { moved(.2f, .2f) }
+        assertTrue(!r.p.engaged)
+    }
+    /** Opening the whole hand after a pinch must not turn into the palm command. */
+    @Test fun openingTheHandAfterAPinchKeepsThePointer() = Run().run {
+        go(16) { pointer(.4f, .4f) }; go(7) { pointer(.4f, .4f, .1f) }; go(12) { moved(.2f, .2f) }
         assertTrue(p.engaged)
-        for (t in 533..900 step 33) p.read(t.toLong(), moved(.2f, .2f), .75f, false)
-        assertTrue(!p.engaged)
     }
-    @Test fun restingPressesOnlyWhenAsked() {
-        fun taps(on: Boolean) = FingerPointer().let { p -> (0..3000 step 33).count { p.read(it.toLong(), pointer(.4f, .4f), .75f, on)?.tapped == true } }
-        assertEquals(0, taps(false)); assertEquals(1, taps(true))
+
+    /** The pointer against a shaky camera: it must sit still on a target and keep up with a moving finger. */
+    @Test fun pointerIsSteadyAndKeepsUp() {
+        val dice = java.util.Random(7); fun shake() = (dice.nextGaussian() * .0012).toFloat()
+        val r = Run(); val rest = ArrayList<Float>()
+        r.go(120) { i -> if (i > 40) rest += r.last!!.x; pointer(.375f + shake(), .38f + shake()) }
+        val mid = rest.average(); val jitter = kotlin.math.sqrt(rest.sumOf { (it - mid) * (it - mid) } / rest.size)
+        // Half the screen in half a second, then the usual distance behind the finger, in time.
+        val behind = ArrayList<Float>()
+        r.go(15) { i -> val f = i / 15f * .5f; if (i > 7) behind += (.5f + (i - 1) / 15f * .5f) - r.last!!.x; pointer(.375f + f * .39f + shake(), .38f) }
+        val lag = behind.average() * 1000
+        println("jitter $jitter of the screen, lag $lag ms")
+        assertTrue("jitter $jitter", jitter < .0025); assertTrue("lag $lag", lag < 25)
     }
+
     @Test fun gazeIsLearnedFromPoints() {
         val dice = java.util.Random(4)
         fun signs(x: Float, y: Float) = FloatArray(13) { i -> (when (i % 4) { 0 -> x * .3f; 1 -> y * .2f + .1f; 2 -> x * .1f - y * .2f; else -> .5f } + dice.nextGaussian() * .008).toFloat() }
@@ -134,11 +199,12 @@ class ReadersTest {
         assertEquals(.3f, x, .06f); assertEquals(.7f, y, .06f); assertTrue(GazeModel.miss(s) < .08f)
         assertNull(GazeModel.parse("junk"))
     }
-    @Test fun browPressesWhereTheEyesWere() {
-        val p = GazePointer(); var t = 0L
-        repeat(60) { p.read(t, .3f to .6f, false, false, false); t += 33 }
-        repeat(4) { p.read(t, .3f to .2f, false, false, false); t += 33 }
-        val s = p.read(t, .3f to .1f, true, true, false)!!
-        assertTrue(s.tapped); assertEquals(.6f, s.y, .1f)
+    @Test fun eyesAimAndOnlyAPinchPresses() {
+        val p = GazePointer(); var t = 1000L; val taps = ArrayList<Spot>(); val look = .3f to .6f
+        fun go(n: Int, look: Pair<Float, Float>, hold: Boolean, h: Hand?) { repeat(n) { p.read(t, look, hold, h)?.let { if (it.tapped) taps += it }; t += 33 } }
+        go(90, look, false, null); go(10, .3f to .2f, true, null); go(30, look, false, pointer(.4f, .4f))
+        assertEquals(0, taps.size)
+        go(10, .3f to .2f, false, pointer(.4f, .4f, .1f)); go(1, .3f to .2f, false, pointer(.4f, .4f))
+        assertEquals(1, taps.size); assertEquals(.3f, taps[0].x, .05f); assertEquals(.6f, taps[0].y, .08f)
     }
 }

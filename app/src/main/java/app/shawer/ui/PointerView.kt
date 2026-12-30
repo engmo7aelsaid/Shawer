@@ -7,6 +7,7 @@ import android.os.SystemClock
 import android.view.View
 import app.shawer.core.Spot
 import kotlin.math.abs
+import kotlin.math.exp
 
 /** The pointer: a ring that closes in as a press comes near, and flashes when it lands. */
 class PointerView(context: Context) : View(context) {
@@ -15,6 +16,7 @@ class PointerView(context: Context) : View(context) {
     private var goal: Spot? = null
     private var x = 0f; private var y = 0f; private var close = 0f
     private var fresh = true
+    private var drawn = 0L
     private var tapAt = 0L; private var tapX = 0f; private var tapY = 0f
 
     init { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO }
@@ -27,15 +29,18 @@ class PointerView(context: Context) : View(context) {
 
     override fun onDraw(c: Canvas) {
         val g = goal ?: return
-        // Pictures come 30 times a second. Gliding between them hides the steps.
+        // Pictures come 30 times a second. Gliding between them hides the steps, by the clock so that fast screens do not differ.
+        val now = SystemClock.uptimeMillis()
+        val k = 1 - exp(-(now - drawn).coerceIn(4, 50) / 13f)
+        drawn = now
         val gx = g.x * width; val gy = g.y * height
         if (fresh) { x = gx; y = gy; fresh = false }
-        x += (gx - x) * .55f; y += (gy - y) * .55f; close += (g.closing - close) * .6f
+        x += (gx - x) * k; y += (gy - y) * k; close += (g.closing - close) * k
 
         val since = SystemClock.uptimeMillis() - tapAt
         if (since < 280) {
-            val k = since / 280f
-            ring(c, tapX * width, tapY * height, (16 + 30 * k) * dp, 5 * dp, Sign.YELLOW, (255 * (1 - k)).toInt())
+            val f = since / 280f
+            ring(c, tapX * width, tapY * height, (16 + 30 * f) * dp, 5 * dp, Sign.YELLOW, (255 * (1 - f)).toInt())
         }
         val r = (21 - 11 * close) * dp
         ring(c, x, y, r, 8 * dp, Sign.WHITE, 255)

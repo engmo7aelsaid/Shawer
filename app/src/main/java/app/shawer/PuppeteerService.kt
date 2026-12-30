@@ -10,8 +10,6 @@ import android.graphics.PixelFormat
 import android.graphics.Point
 import android.hardware.display.DisplayManager
 import android.media.AudioManager
-import android.os.Handler
-import android.os.Looper
 import android.util.Log
 import android.view.Display
 import android.view.Gravity
@@ -35,7 +33,6 @@ import kotlin.math.abs
 /** Carries out the acts on whatever app is open, and shows the small floating shadow. */
 class PuppeteerService : AccessibilityService() {
     private var scope: CoroutineScope? = null
-    private val later = Handler(Looper.getMainLooper())
     private val audio by lazy { getSystemService(AudioManager::class.java) }
     private var bubble: BubbleView? = null
     private var pointer: PointerView? = null
@@ -77,7 +74,6 @@ class PuppeteerService : AccessibilityService() {
         scope?.cancel(); scope = null
         lower()
         lowerPointer()
-        later.removeCallbacksAndMessages(null)
         if (instance === this) { instance = null; Stage.puppeteerReady.value = false }
     }
 
@@ -101,9 +97,6 @@ class PuppeteerService : AccessibilityService() {
             Act.SWIPE_LEFT -> drag(.85f, .5f, .15f, .5f, 110)
             Act.SWIPE_RIGHT -> drag(.15f, .5f, .85f, .5f, 110)
             Act.PLAY_PAUSE -> playPause()
-            Act.LIKE -> tap(.5f, .5f, 2)
-            Act.SEEK_FORWARD -> tap(.85f, .5f, 2)
-            Act.SEEK_BACK -> tap(.15f, .5f, 2)
             Act.VOLUME_UP -> volume(AudioManager.ADJUST_RAISE)
             Act.VOLUME_DOWN -> volume(AudioManager.ADJUST_LOWER)
             Act.BACK -> performGlobalAction(GLOBAL_ACTION_BACK)
@@ -111,17 +104,19 @@ class PuppeteerService : AccessibilityService() {
         }
     }
 
-    /** Presses the place the pointer is on. */
-    fun press(x: Float, y: Float) = tap(x.coerceIn(.002f, .998f), y.coerceIn(.002f, .998f), 1)
+    /** Presses the place the pointer is on. This is the only touch the app makes besides dragging, and only a pinch leads here. */
+    fun press(x: Float, y: Float) {
+        val s = size()
+        val path = Path().apply { moveTo(s.x * x.coerceIn(.002f, .998f), s.y * y.coerceIn(.002f, .998f)) }
+        dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, 50)).build(), null, null)
+    }
 
     private fun volume(way: Int) = audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, way, AudioManager.FLAG_SHOW_UI)
 
-    /** Asks the player politely first. Apps that do not listen to media keys get a tap in the middle. */
+    /** Works in players that listen to media keys. The others need a pinch on the video. */
     private fun playPause() {
-        val before = audio.isMusicActive
         for (a in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP))
             audio.dispatchMediaKeyEvent(KeyEvent(a, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE))
-        later.postDelayed({ if (audio.isMusicActive == before) tap(.5f, .5f, 1) }, 900)
     }
 
     private fun size(): Point = Point().also {
@@ -133,14 +128,6 @@ class PuppeteerService : AccessibilityService() {
         val s = size()
         val path = Path().apply { moveTo(s.x * x1, s.y * y1); lineTo(s.x * x2, s.y * y2) }
         dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, ms)).build(), null, null)
-    }
-
-    private fun tap(x: Float, y: Float, times: Int) {
-        val s = size()
-        val path = Path().apply { moveTo(s.x * x, s.y * y) }
-        val g = GestureDescription.Builder()
-        repeat(times) { g.addStroke(GestureDescription.StrokeDescription(path, it * 140L, 50)) }
-        dispatchGesture(g.build(), null, null)
     }
 
     @SuppressLint("ClickableViewAccessibility")

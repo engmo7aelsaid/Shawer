@@ -8,10 +8,10 @@ enum class Move(val eye: Boolean = false) {
     WINK_RIGHT(true), WINK_LEFT(true), LONG_CLOSE(true), DOUBLE_BLINK(true), LOOK_UP(true), LOOK_DOWN(true), BROW_UP(true),
 }
 
-/** What the phone does in return. */
+/** What the phone does in return. None of these touches a button: only a pinch presses. */
 enum class Act {
     NONE, NEXT, PREVIOUS, READ_DOWN, READ_UP, SWIPE_LEFT, SWIPE_RIGHT,
-    PLAY_PAUSE, LIKE, SEEK_FORWARD, SEEK_BACK, VOLUME_UP, VOLUME_DOWN, BACK, HOME,
+    PLAY_PAUSE, VOLUME_UP, VOLUME_DOWN, BACK, HOME,
 }
 
 val defaultActs: Map<Move, Act> = mapOf(
@@ -25,7 +25,7 @@ val defaultActs: Map<Move, Act> = mapOf(
     Move.SWEEP_LEFT to Act.SWIPE_LEFT,
     Move.PALM to Act.PLAY_PAUSE,
     Move.FIST to Act.NONE,
-    Move.VICTORY to Act.LIKE,
+    Move.VICTORY to Act.NONE,
     Move.THUMB_UP to Act.VOLUME_UP,
     Move.THUMB_DOWN to Act.VOLUME_DOWN,
     Move.WINK_RIGHT to Act.NEXT,
