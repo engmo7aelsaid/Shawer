@@ -35,9 +35,6 @@ val Act.label get() = when (this) {
     Act.SWIPE_LEFT -> "سحب للشمال"
     Act.SWIPE_RIGHT -> "سحب لليمين"
     Act.PLAY_PAUSE -> "وقف أو تشغيل"
-    Act.LIKE -> "لايك (لمستين في النص)"
-    Act.SEEK_FORWARD -> "تقديم (لمستين يمين)"
-    Act.SEEK_BACK -> "ترجيع (لمستين شمال)"
     Act.VOLUME_UP -> "تعلية الصوت"
     Act.VOLUME_DOWN -> "توطية الصوت"
     Act.BACK -> "رجوع"
@@ -54,9 +51,6 @@ val Act.short get() = when (this) {
     Act.SWIPE_LEFT -> "شمال"
     Act.SWIPE_RIGHT -> "يمين"
     Act.PLAY_PAUSE -> "وقف/تشغيل"
-    Act.LIKE -> "لايك"
-    Act.SEEK_FORWARD -> "تقديم"
-    Act.SEEK_BACK -> "ترجيع"
     Act.VOLUME_UP -> "أعلى"
     Act.VOLUME_DOWN -> "أوطى"
     Act.BACK -> "رجوع"
@@ -66,7 +60,7 @@ val Act.short get() = when (this) {
 
 /** The acts as the list shows them. */
 val actGroups = listOf(
-    "الفيديو والسكرول" to listOf(Act.NEXT, Act.PREVIOUS, Act.PLAY_PAUSE, Act.LIKE, Act.SEEK_FORWARD, Act.SEEK_BACK, Act.READ_DOWN, Act.READ_UP, Act.SWIPE_RIGHT, Act.SWIPE_LEFT),
+    "الفيديو والسكرول" to listOf(Act.NEXT, Act.PREVIOUS, Act.PLAY_PAUSE, Act.READ_DOWN, Act.READ_UP, Act.SWIPE_RIGHT, Act.SWIPE_LEFT),
     "الصوت" to listOf(Act.VOLUME_UP, Act.VOLUME_DOWN),
     "التليفون" to listOf(Act.BACK, Act.HOME),
     "إيقاف الحركة" to listOf(Act.NONE),

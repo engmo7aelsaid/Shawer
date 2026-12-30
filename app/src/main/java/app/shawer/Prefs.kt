@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import app.shawer.core.Act
 import app.shawer.core.GazeModel
+import app.shawer.core.Grip
 import app.shawer.core.Move
 import app.shawer.core.defaultActs
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -13,13 +14,16 @@ enum class Pace(val factor: Float) { FAST(.6f), NORMAL(1f), CALM(2.2f) }
 
 enum class Aim { FINGER, EYE }
 
+/** What counts as thumb and index touching. */
+enum class Touch(val grip: Grip) { LIGHT(Grip(.47f)), NORMAL(Grip(.40f)), FIRM(Grip(.36f, openOnly = true)) }
+
 data class Settings(
     val hand: Boolean = true,
     val face: Boolean = false,
     /** The pointer on the screen, and what moves it. */
     val pointer: Boolean = false,
     val aim: Aim = Aim.FINGER,
-    val dwell: Boolean = false,
+    val touch: Touch = Touch.NORMAL,
     val gaze: GazeModel? = null,
     /** How far off the pointer usually was at calibration, as a fraction of the screen. */
     val gazeMiss: Float = 1f,
@@ -55,7 +59,7 @@ object Prefs {
             face = store.getBoolean("face", store.getString("watch", "HAND") != "HAND"),
             pointer = store.getBoolean("pointer", false),
             aim = pick("aim", Aim.FINGER),
-            dwell = store.getBoolean("dwell", false),
+            touch = pick("touch", Touch.NORMAL),
             gaze = GazeModel.parse(store.getString("gaze", null)),
             gazeMiss = store.getFloat("gazeMiss", 1f),
             acts = defaultActs.mapValues { (m, a) -> pick("act.$m", a) },
@@ -69,7 +73,7 @@ object Prefs {
         flow.value = s
         store.edit {
             putBoolean("hand", s.hand); putBoolean("face", s.face); putString("pace", s.pace.name)
-            putBoolean("pointer", s.pointer); putString("aim", s.aim.name); putBoolean("dwell", s.dwell)
+            putBoolean("pointer", s.pointer); putString("aim", s.aim.name); putString("touch", s.touch.name)
             putString("gaze", s.gaze?.write()); putFloat("gazeMiss", s.gazeMiss)
             putBoolean("buzz", s.buzz); putBoolean("bubble", s.bubble)
             for ((m, a) in s.acts) putString("act.$m", a.name)

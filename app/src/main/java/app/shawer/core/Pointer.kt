@@ -7,8 +7,8 @@ import kotlin.math.hypot
 /** Where the pointer is, as fractions of the screen. Tapped is true on the one frame that presses. */
 data class Spot(val x: Float, val y: Float, val closing: Float = 0f, val tapped: Boolean = false)
 
-/** The 1 euro filter: steady when still, quick when moving. */
-class Steady(private val rest: Float, private val rush: Float) {
+/** The 1 euro filter: steady when still, quick when moving. With a lead it also looks that many seconds ahead, to hide the camera's delay. */
+class Steady(private val rest: Float, private val rush: Float, private val lead: Float = 0f) {
     private var value = Float.NaN
     private var speed = 0f
     private var last = 0L
@@ -21,58 +21,128 @@ class Steady(private val rest: Float, private val rush: Float) {
         last = t
         speed += blend(1f, dt) * ((raw - value) / dt - speed)
         value += blend(rest + rush * abs(speed), dt) * (raw - value)
-        return value
+        // Slow drift is mostly noise, and guessing ahead there would make the pointer shake.
+        val sure = ((abs(speed) - .15f) / .35f).coerceIn(0f, 1f)
+        return value + speed * lead * sure
     }
 
     private fun blend(hz: Float, dt: Float): Float { val r = 2 * PI.toFloat() * hz * dt; return r / (r + 1) }
 }
 
-/** Presses when the pointer rests in one place. It has to move away before it can press again. */
-class Dwell(private val ms: Long, private val radius: Float) {
-    private var x = 0f; private var y = 0f
-    private var since = -1L
-    private var spent = false
+/** Remembers where the pointer was, since the act of pressing pushes it off the target. */
+private class Past {
+    private class At(val t: Long, val x: Float, val y: Float, val pinch: Float)
+    private val spots = ArrayDeque<At>()
+    fun clear() = spots.clear()
+    fun add(t: Long, x: Float, y: Float, pinch: Float) { spots.addLast(At(t, x, y, pinch)); while (t - spots.first().t > 350) spots.removeFirst() }
 
-    fun reset() { since = -1; spent = false }
-
-    /** 0 to 1, and 1 only on the frame that presses. */
-    fun read(t: Long, nx: Float, ny: Float): Float {
-        val away = hypot(nx - x, ny - y)
-        if (since < 0 || away > radius) { x = nx; y = ny; since = t; spent = false; return 0f }
-        if (spent) return 0f
-        val p = (t - since).toFloat() / ms
-        if (p >= 1f) { spent = true; return 1f }
-        return p
+    /** Where the pointer was just before the fingers began to close. */
+    fun aimed(): Pair<Float, Float>? {
+        val widest = spots.maxOfOrNull { it.pinch } ?: return null
+        return spots.last { it.pinch >= widest * .95f }.let { it.x to it.y }
     }
 }
 
-/** Remembers where the pointer was, since the act of pressing pushes it off the target. */
-private class Past {
-    private val spots = ArrayDeque<Triple<Long, Float, Float>>()
-    fun clear() = spots.clear()
-    fun add(t: Long, x: Float, y: Float) { spots.addLast(Triple(t, x, y)); while (t - spots.first().first > 400) spots.removeFirst() }
-    fun ago(t: Long, ms: Long) = spots.lastOrNull { t - it.first >= ms } ?: spots.firstOrNull()
+/** How a pinch is judged: how near the tips come, in palms, and whether the other fingers must be out of the way. */
+class Grip(val near: Float = .40f, val openOnly: Boolean = false)
+
+/**
+ * Decides when thumb and index really touch. The only thing in the app that presses.
+ *
+ * The fingers have to be seen apart first, so a hand that enters already closed does nothing. Then they
+ * have to touch and stay calm. With the other fingers out, that presses at once. With them folded it could also
+ * be a fist on its way, where the thumb brushes past the index. So the press waits until the fingers let go
+ * again, or stay together for a while, and an index that curls on into the palm calls it off. The numbers come from the recorded hands in PinchRulesTest.
+ */
+class Pinch(private val grip: () -> Grip = { Grip() }) {
+    private var apart = 0
+    private var armed = false
+    private var since = -1L
+    private var calm = 0
+    private var lastSeen = -10_000L
+    private var from = Pt(0f, 0f)
+    private var lastPinch = 0f
+    private var lastOut = 0f
+
+    /** True from the moment the fingers come close until they are apart again. */
+    var closing = false
+        private set
+    /** 0 to 1 on the way to a press. */
+    var progress = 0f
+        private set
+
+    fun reset() { apart = 0; armed = false; since = -1; calm = 0; closing = false; progress = 0f }
+
+    /** True only on the picture that presses. */
+    fun read(t: Long, hand: Hand?): Boolean {
+        if (hand == null || hand.palm < Hand.MIN_PALM) {
+            since = -1; calm = 0
+            if (t - lastSeen > GONE) reset()
+            return false
+        }
+        val dt = (t - lastSeen).coerceAtLeast(1)
+        val known = dt <= LOST
+        if (!known) reset()
+        val d = hand.pinch
+        // Slower phones see bigger steps between pictures.
+        val step = STEP * (dt / 33f).coerceIn(1f, 2.5f)
+        val still = known && abs(d - lastPinch) < step && abs(hand.indexOut - lastOut) < step &&
+            (hand.center - from).length / hand.palm * 1000f / dt < RUSH
+        lastSeen = t; from = hand.center; lastPinch = d; lastOut = hand.indexOut
+
+        val g = grip(); val away = g.near + ROOM; val free = hand.othersOut
+        if (d > away) { if (++apart >= 2) armed = true; closing = false }
+        else { apart = 0; if (d < away - .06f) closing = true }
+        if (hand.indexCurled) armed = false
+
+        val touched = if (since < 0) 0 else t - since
+        if (d < g.near && hand.gap < DEEP && (free || !g.openOnly)) { if (since < 0) since = t; calm = if (still) calm + 1 else 0 }
+        else if (d > g.near + ROOM / 2) { since = -1; calm = 0 }
+
+        progress = if (armed && closing) ((away - d) / ROOM).coerceIn(0f, 1f) else 0f
+        val letGo = !free && touched >= 60 && d > g.near + ROOM / 2 && known && !hand.indexCurled
+        if (!armed || !(letGo || since >= 0 && calm >= 2 && touched >= if (free) 30 else HOLD)) return false
+        armed = false
+        progress = 1f
+        return true
+    }
+
+    private companion object {
+        const val ROOM = .2f
+        /** The model guesses depth roughly, so depth only rules out fingers that are clearly apart. */
+        const val DEEP = .8f
+        const val STEP = .09f
+        /** Palms a second. Nobody aims while the hand flies. */
+        const val RUSH = 5f
+        /** No hand in the pictures for this long, and it may come back already closed. */
+        const val GONE = 200L
+        /** No pictures at all, because the phone was busy. */
+        const val LOST = 450L
+        /** Fists are closed well before this. */
+        const val HOLD = 500L
+    }
 }
 
-/** The index finger moves the pointer. Touching the thumb with it presses. */
-class FingerPointer {
-    private val fx = Steady(1.4f, 3.5f); private val fy = Steady(1.4f, 3.5f)
-    private val dwell = Dwell(800, .035f)
+/** The index finger moves the pointer. Touching the thumb with it presses, and nothing else does. */
+class FingerPointer(grip: () -> Grip = { Grip() }) {
+    private val fx = Steady(1.1f, 9f, LEAD); private val fy = Steady(1.1f, 9f, LEAD)
+    private val pinch = Pinch(grip)
     private val past = Past()
     private var x = .5f; private var y = .5f
     private var frozen = false
-    private var armed = true
     private var lastSeen = 0L
+    private var lastClosed = -10_000L
     private var otherSince = -1L
 
     /** While true the hand belongs to the pointer, and its shapes are not commands. */
     var engaged = false
         private set
 
-    fun reset() { engaged = false; frozen = false; armed = true; otherSince = -1; fx.reset(); fy.reset(); dwell.reset(); past.clear() }
+    fun reset() { engaged = false; frozen = false; otherSince = -1; lastClosed = -10_000; fx.reset(); fy.reset(); pinch.reset(); past.clear() }
 
-    fun read(t: Long, hand: Hand?, aspect: Float, dwelling: Boolean): Spot? {
+    fun read(t: Long, hand: Hand?, aspect: Float): Spot? {
         if (hand == null || hand.palm < Hand.MIN_PALM) {
+            pinch.read(t, null)
             if (engaged && t - lastSeen > 350) reset()
             return if (engaged) Spot(x, y) else null
         }
@@ -81,55 +151,48 @@ class FingerPointer {
         val pointing = shape == Move.POINT_UP || shape == Move.POINT_LEFT || shape == Move.POINT_RIGHT
         if (!engaged) { if (!pointing) return null; engaged = true }
 
-        // An open palm or a thumb is a command again. Pinching is not, whatever the other fingers do.
-        val other = !pointing && hand.pinch > .55f && shape != null && shape != Move.FIST
+        val pressed = pinch.read(t, hand)
+        if (pinch.closing) lastClosed = t
+        // An open palm or a thumb is a command again. Many people open all fingers after a pinch, so that gets more time.
+        val other = !pointing && !pinch.closing && shape != null && shape != Move.FIST
         if (!other) otherSince = -1 else if (otherSince < 0) otherSince = t
-        if (otherSince >= 0 && t - otherSince > 120) { reset(); return null }
+        if (otherSince >= 0 && t - otherSince > if (t - lastClosed < 1500) 700 else 150) { reset(); return null }
 
-        val pinch = hand.pinch
-        if (pinch < CLOSING) {
-            if (!frozen) { frozen = true; past.ago(t, 90)?.let { x = it.second; y = it.third } }
-        } else if (frozen && pinch > CLOSING * 1.15f) { frozen = false; armed = true; fx.reset(); fy.reset(); past.clear(); dwell.reset() }
-
-        if (!frozen && !other) {
-            // The middle of the picture covers the whole screen, so the arm stays relaxed.
-            val tip = hand.joints[8]
-            x = fx.next(t, ((tip.x / aspect - .24f) / .52f).coerceIn(0f, 1f))
-            y = fy.next(t, ((tip.y - .16f) / .44f).coerceIn(0f, 1f))
-            past.add(t, x, y)
+        // Fingers that let go fast are apart already on the picture that presses.
+        if (pinch.closing || pressed) {
+            if (!frozen) { frozen = true; past.aimed()?.let { x = it.first; y = it.second } }
+            return Spot(x, y, pinch.progress, pressed)
         }
-        if (frozen) {
-            val tap = armed && pinch < TOUCH
-            if (tap) armed = false
-            return Spot(x, y, if (armed) ((CLOSING - pinch) / (CLOSING - TOUCH)).coerceIn(0f, 1f) else if (tap) 1f else 0f, tap)
-        }
-        val rest = if (dwelling) dwell.read(t, x, y) else 0f
-        return Spot(x, y, rest, rest >= 1f)
+        if (frozen) { frozen = false; fx.reset(); fy.reset(); past.clear() }
+        // The middle of the picture covers the whole screen, so the arm stays relaxed.
+        val tip = hand.joints[8]
+        x = fx.next(t, ((tip.x / aspect - .24f) / .52f).coerceIn(0f, 1f)).coerceIn(0f, 1f)
+        y = fy.next(t, ((tip.y - .16f) / .44f).coerceIn(0f, 1f)).coerceIn(0f, 1f)
+        past.add(t, x, y, hand.pinch)
+        return Spot(x, y)
     }
 
-    private companion object { const val CLOSING = .48f; const val TOUCH = .27f }
+    private companion object { const val LEAD = .035f }
 }
 
-/** The eyes move the pointer. Raising the brows presses. */
-class GazePointer {
+/** The eyes move the pointer. The same pinch presses. */
+class GazePointer(grip: () -> Grip = { Grip() }) {
     private val fx = Steady(.55f, 1.1f); private val fy = Steady(.55f, 1.1f)
-    private val dwell = Dwell(1100, .09f)
-    private val past = Past()
+    private val pinch = Pinch(grip)
     private var last = 0L
     private var x = .5f; private var y = .5f
 
-    fun reset() { fx.reset(); fy.reset(); dwell.reset(); past.clear() }
+    fun reset() { fx.reset(); fy.reset(); pinch.reset() }
 
-    /** Shut eyes and raised brows disturb the look, so the pointer waits where it was. */
-    fun read(t: Long, look: Pair<Float, Float>?, hold: Boolean, press: Boolean, dwelling: Boolean): Spot? {
-        if (look == null) { if (t - last > 500) { reset(); return null }; return Spot(x, y) }
-        last = t
-        if (press) { past.ago(t, 220)?.let { x = it.second; y = it.third }; return Spot(x, y, 1f, true) }
-        if (hold) return Spot(x, y)
-        x = fx.next(t, look.first.coerceIn(0f, 1f)); y = fy.next(t, look.second.coerceIn(0f, 1f))
-        past.add(t, x, y)
-        val rest = if (dwelling) dwell.read(t, x, y) else 0f
-        return Spot(x, y, rest, rest >= 1f)
+    /** Shut eyes and raised brows disturb the look, so the pointer waits where it was. It also waits for a pinch to finish. */
+    fun read(t: Long, look: Pair<Float, Float>?, hold: Boolean, hand: Hand?): Spot? {
+        val pressed = pinch.read(t, hand)
+        if (look == null) { if (t - last > 500) { reset(); return null } }
+        else {
+            last = t
+            if (!hold && !pinch.closing && !pressed) { x = fx.next(t, look.first.coerceIn(0f, 1f)); y = fy.next(t, look.second.coerceIn(0f, 1f)) }
+        }
+        return Spot(x, y, pinch.progress, pressed)
     }
 }
 

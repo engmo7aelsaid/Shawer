@@ -214,7 +214,7 @@ private fun Controls(scene: Scene, s: Settings, cameraReady: Boolean, ready: Boo
         Divide()
         Toggle("العين والحاجب", s.face, picture = { Mini(Move.BROW_UP) }) { Prefs.save(s.copy(face = it)) }
         Divide()
-        Toggle("المؤشر", s.pointer, "حركة وضغط على أي مكان في الشاشة", { Mini(null) }) { Prefs.save(s.copy(pointer = it)) }
+        Toggle("المؤشر", s.pointer, "حركة على الشاشة، والضغط بضم الصباعين", { Mini(null) }) { Prefs.save(s.copy(pointer = it)) }
         if (s.pointer) PointerOptions(s, learn)
     }
 }
@@ -223,8 +223,8 @@ private fun Controls(scene: Scene, s: Settings, cameraReady: Boolean, ready: Boo
 private fun PointerOptions(s: Settings, learn: () -> Unit) = Column(Modifier.padding(bottom = 8.dp)) {
     Choice(Aim.entries, s.aim, { if (it == Aim.FINGER) "بالصباع" else "بالعين" }) { Prefs.save(s.copy(aim = it)) }
     Note(
-        if (s.aim == Aim.FINGER) "الصباع المرفوع بيحرّك المؤشر، وضمّه على الإبهام بيضغط. الكف المفتوح بيرجّع حركات الإيد."
-        else "النظر بيحرّك المؤشر، ورفع الحاجب بيضغط. مناسب للأزرار الكبيرة والتليفون بالطول.",
+        if (s.aim == Aim.FINGER) "الصباع المرفوع بيحرّك المؤشر، والضغط بضم الإبهام والسبابة بس. الكف المفتوح بيرجّع حركات الإيد."
+        else "النظر بيحرّك المؤشر، والضغط بضم الإبهام والسبابة قدّام الكاميرا بس. مناسب للأزرار الكبيرة والتليفون بالطول.",
         Modifier.padding(top = 8.dp))
     if (s.aim == Aim.EYE) {
         if (s.gaze == null) { Spacer(Modifier.height(10.dp)); Go("ضبط العين على الشاشة", paints.blue, act = learn) }
@@ -317,7 +317,13 @@ private fun OptionsPage(s: Settings, cameraReady: Boolean, learn: () -> Unit) = 
         }, Modifier.padding(vertical = 8.dp))
     }
     Panel {
-        Toggle("ضغط المؤشر بالثبات", s.dwell, "المؤشر بيضغط لما يقف لحظة على نفس المكان") { Prefs.save(s.copy(dwell = it)) }
+        Head("الضغط بضم الصباعين", Modifier.padding(vertical = 4.dp))
+        Choice(Touch.entries, s.touch, { when (it) { Touch.LIGHT -> "خفيف"; Touch.NORMAL -> "عادي"; Touch.FIRM -> "دقيق" } }) { Prefs.save(s.copy(touch = it)) }
+        Note(when (s.touch) {
+            Touch.LIGHT -> "الضغط بيتنفّذ لما الإبهام والسبابة يقرّبوا من بعض، حتى من غير لمس كامل."
+            Touch.NORMAL -> "الضغط بيتنفّذ لما الإبهام والسبابة يلمسوا بعض. ولو باقي الصوابع مقفولة، بيتنفّذ مع فكّهم."
+            Touch.FIRM -> "الضغط محتاج الصباعين مضمومين وباقي الصوابع مفرودة، زي علامة أوكيه. مناسب لو فيه ضغط بالغلط."
+        } + " مفيش أي حركة تانية بتضغط.", Modifier.padding(vertical = 8.dp))
         if (cameraReady) { Divide(); Link(if (s.gaze == null) "ضبط العين على الشاشة" else "ضبط العين من جديد", learn) }
     }
     Panel {

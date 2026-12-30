@@ -6,6 +6,7 @@ import kotlin.math.acos
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 /** A point as the person sees it in a mirror: x grows to their right, y grows down. Both in frame heights. */
 data class Pt(val x: Float, val y: Float) {
@@ -15,9 +16,14 @@ data class Pt(val x: Float, val y: Float) {
     val length get() = hypot(x, y)
 }
 
-/** The 21 joints of a hand, in MediaPipe order: 0 wrist, 1-4 thumb, then four per finger. */
-class Hand(val joints: List<Pt>) {
-    init { require(joints.size == 21) }
+/** A joint in real space, in metres. */
+class Pt3(val x: Float, val y: Float, val z: Float) {
+    fun to(o: Pt3) = sqrt((x - o.x) * (x - o.x) + (y - o.y) * (y - o.y) + (z - o.z) * (z - o.z))
+}
+
+/** The 21 joints of a hand, in MediaPipe order: 0 wrist, 1-4 thumb, then four per finger. Depth is there when the model gives it. */
+class Hand(val joints: List<Pt>, private val deep: List<Pt3>? = null) {
+    init { require(joints.size == 21 && (deep == null || deep.size == 21)) }
 
     /** Wrist to middle knuckle. The other sizes are measured against it. */
     val palm = (joints[9] - joints[0]).length
@@ -37,8 +43,24 @@ class Hand(val joints: List<Pt>) {
         return tip > mid * 1.08f && straightness(knuckle, knuckle + 1, knuckle + 3) > 145f
     }
 
-    /** Thumb tip to index tip, in palms. Near zero when they touch. */
-    val pinch get() = (joints[4] - joints[8]).length / palm
+    /** Length of the palm. A palm that leans towards the camera looks short but stays wide, so the width stands in. */
+    private val size = maxOf(palm, (joints[5] - joints[17]).length * 1.3f, 1e-4f)
+
+    /** Thumb tip to index tip in the picture, in palms. Near zero when they touch. */
+    val pinch = (joints[4] - joints[8]).length / size
+
+    /** The same in real space. Tips can cover each other in the picture while one is far behind the other. */
+    val gap = deep?.let { it[4].to(it[8]) / maxOf(it[0].to(it[9]), 1e-4f) } ?: pinch
+
+    /** How far a fingertip is from the wrist, in palms: about 1.8 for a straight finger and .9 in a fist. */
+    private fun stretch(tip: Int) = deep?.let { it[tip].to(it[0]) / maxOf(it[0].to(it[9]), 1e-4f) } ?: ((joints[tip] - joints[0]).length / size)
+    val indexOut = stretch(8)
+
+    /** The index is folded into the palm, or on its way there. */
+    val indexCurled get() = indexOut < if (othersOut) 1f else 1.1f
+
+    /** The middle and ring fingers are out, as in an OK sign. No fist looks like that. */
+    val othersOut = (stretch(12) + stretch(16)) / 2 > 1.4f
 
     /** The still shape this hand makes, or null when it is none of ours. */
     fun shape(): Move? {
