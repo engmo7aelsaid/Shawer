@@ -6,5 +6,6 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         Prefs.load(this)
+        Stage.away.value = Prefs.away
     }
 }

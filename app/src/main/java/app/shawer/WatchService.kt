@@ -34,6 +34,7 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
+import androidx.lifecycle.lifecycleScope
 import app.shawer.core.Act
 import app.shawer.core.EyeReader
 import app.shawer.core.FingerPointer
@@ -42,6 +43,7 @@ import app.shawer.core.HandReader
 import app.shawer.core.Move
 import app.shawer.ui.MainActivity
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -59,7 +61,8 @@ class WatchService : LifecycleService() {
     private val finger = FingerPointer { Prefs.now.touch.grip }
     private val gaze = GazePointer { Prefs.now.touch.grip }
     private val handReader = HandReader { Prefs.now.pace.factor }
-    private val eyeReader = EyeReader { Prefs.now.pace.factor }
+    private var used = emptySet<Move>()
+    private val eyeReader = EyeReader({ used }) { Prefs.now.pace.factor }
     private var lastFrame = 0L
     private var lastFound = 0L
     private var lastHand = -10_000L
@@ -85,6 +88,13 @@ class WatchService : LifecycleService() {
         val filter = IntentFilter(Intent.ACTION_SCREEN_OFF).apply { addAction(Intent.ACTION_SCREEN_ON) }
         ContextCompat.registerReceiver(this, screen, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
         getSystemService(DisplayManager::class.java).registerDisplayListener(turning, null)
+        // No camera either while the touch is off for another app.
+        lifecycleScope.launch {
+            Stage.away.collect { app ->
+                if (app != null) Stage.scene.update { it.copy(hand = null, eyes = null, progress = 0f) }
+                refresh()
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -133,7 +143,7 @@ class WatchService : LifecycleService() {
     @OptIn(ExperimentalCamera2Interop::class)
     private fun refresh() {
         val cameras = provider ?: return
-        val wanted = screenOn && Stage.scene.value.running && !Stage.scene.value.paused
+        val wanted = screenOn && Stage.scene.value.running && !Stage.scene.value.paused && Stage.away.value == null
         if (!wanted) { cameras.unbindAll(); analysis = null; Stage.spot.value = null; return }
         if (analysis != null) return
         val sizes = ResolutionSelector.Builder().setResolutionStrategy(
@@ -164,7 +174,7 @@ class WatchService : LifecycleService() {
         val t = maxOf(proxy.imageInfo.timestamp / 1_000_000, lastFrame + 1)
         // Every picture counts while something is in view. With nothing there, 10 looks a second spare the battery.
         val gap = if (t - lastFound < 4000) 1 else 100
-        if (t - lastFrame < gap || Stage.scene.value.paused) return@use
+        if (t - lastFrame < gap || Stage.scene.value.paused || Stage.away.value != null) return@use
         lastFrame = t
         try {
             see(if (BuildConfig.DEBUG) staged ?: it.toBitmap() else it.toBitmap(), t)
@@ -196,13 +206,14 @@ class WatchService : LifecycleService() {
 
         var spot = if (byFinger) finger.read(t, hand, aspect) else { finger.reset(); null }
         val byHand = handReader.read(t, hand.takeIf { s.hand && !finger.engaged && model == null })
+        // Looking around moves the pointer in eye mode, and the brows follow the eyes, so there only the lids count.
+        used = s.acts.filter { (m, a) -> m.eye && a != Act.NONE && (model == null || m.byLids) }.keys
         // A raised hand often covers an eye, so the hand has the last word.
         var byEye = eyeReader.read(t, face?.eyes.takeIf { hand == null || model != null })
         if (model != null) {
             val steady = face?.eyes?.facing == true
             spot = gaze.read(t, if (steady) model.look(face.signs) else null, eyeReader.busy, hand)
-            // Looking around moves the pointer here, and the brows follow the eyes.
-            if (byEye == Move.BROW_UP || byEye == Move.LOOK_UP || byEye == Move.LOOK_DOWN) byEye = null
+            if (byEye?.byLids == false) byEye = null
         } else gaze.reset()
         if (!s.face) byEye = null
 

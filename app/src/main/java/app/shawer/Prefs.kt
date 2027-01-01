@@ -17,6 +17,9 @@ enum class Aim { FINGER, EYE }
 /** What counts as thumb and index touching. */
 enum class Touch(val grip: Grip) { LIGHT(Grip(.47f)), NORMAL(Grip(.40f)), FIRM(Grip(.36f, openOnly = true)) }
 
+/** InstaPay, WE Pay and Ana Vodafone refuse to work while any accessibility service is on. */
+val defaultQuietApps = setOf("com.egyptianbanks.instapay", "com.TE.WEWallet", "com.emeint.android.myservices")
+
 data class Settings(
     val hand: Boolean = true,
     val face: Boolean = false,
@@ -31,6 +34,8 @@ data class Settings(
     val pace: Pace = Pace.NORMAL,
     val buzz: Boolean = true,
     val bubble: Boolean = true,
+    /** While one of these is open, our accessibility service is off. */
+    val quietApps: Set<String> = defaultQuietApps,
 )
 
 object Prefs {
@@ -45,6 +50,11 @@ object Prefs {
     var bubbleY: Int
         get() = store.getInt("y", 240)
         set(v) = store.edit { putInt("y", v) }
+
+    /** Outlives the app, so that the service is not forgotten when the system ends the app. */
+    var away: String?
+        get() = store.getString("away", null)
+        set(v) = store.edit { putString("away", v) }
 
     private inline fun <reified T : Enum<T>> pick(key: String, other: T) =
         enumValues<T>().firstOrNull { it.name == store.getString(key, null) } ?: other
@@ -66,6 +76,7 @@ object Prefs {
             pace = pick("pace", Pace.NORMAL),
             buzz = store.getBoolean("buzz", true),
             bubble = store.getBoolean("bubble", true),
+            quietApps = store.getStringSet("quietApps", null)?.toSet() ?: defaultQuietApps,
         )
     }
 
@@ -76,6 +87,7 @@ object Prefs {
             putBoolean("pointer", s.pointer); putString("aim", s.aim.name); putString("touch", s.touch.name)
             putString("gaze", s.gaze?.write()); putFloat("gazeMiss", s.gazeMiss)
             putBoolean("buzz", s.buzz); putBoolean("bubble", s.bubble)
+            putStringSet("quietApps", s.quietApps)
             for ((m, a) in s.acts) putString("act.$m", a.name)
         }
     }

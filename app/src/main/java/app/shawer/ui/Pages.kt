@@ -39,29 +39,41 @@ import app.shawer.core.*
 import kotlinx.coroutines.delay
 
 /** What the screens ask the activity to do. */
-class Doors(val askCamera: () -> Unit, val openAccess: () -> Unit, val openAppPage: () -> Unit, val start: () -> Unit, val stop: () -> Unit, val resume: () -> Unit)
+class Doors(
+    val askCamera: () -> Unit, val openAccess: () -> Unit, val openUsage: () -> Unit,
+    /** Turns our accessibility service on or off. */
+    val touch: (Boolean) -> Unit,
+    /** Opens an app after turning the service off. */
+    val openQuietly: (String) -> Unit,
+    val openAppPage: () -> Unit, val start: () -> Unit, val stop: () -> Unit, val resume: () -> Unit,
+)
+
+/** The two permissions behind turning the service back on by itself. */
+data class Rights(val switch: Boolean = false, val seeApps: Boolean = false)
 
 private enum class Page(val label: String, val icon: Int) {
     CONTROL("التحكّم", R.drawable.ic_control), MOVES("الحركات", R.drawable.ic_moves), OPTIONS("الإعدادات", R.drawable.ic_options)
 }
 
 @Composable
-fun Road(cameraReady: Boolean, doors: Doors) = CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+fun Road(cameraReady: Boolean, rights: Rights, doors: Doors) = CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
     RoadTheme {
         val scene by Stage.scene.collectAsState()
         val s by Prefs.settings.collectAsState()
         val ready by Stage.puppeteerReady.collectAsState()
         var page by rememberSaveable { mutableStateOf(Page.CONTROL) }
         var learning by rememberSaveable { mutableStateOf(false) }
-        BackHandler(page != Page.CONTROL && !learning) { page = Page.CONTROL }
+        var choosing by rememberSaveable { mutableStateOf(false) }
+        BackHandler(page != Page.CONTROL && !learning && !choosing) { page = Page.CONTROL }
 
         if (learning) Calibration(scene, doors) { learning = false }
+        else if (choosing) QuietApps(s, rights, doors) { choosing = false }
         else Column(Modifier.fillMaxSize().background(paints.ground)) {
             Box(Modifier.weight(1f).statusBarsPadding()) {
                 when (page) {
-                    Page.CONTROL -> ControlPage(scene, s, cameraReady, ready, doors) { learning = true }
+                    Page.CONTROL -> ControlPage(scene, s, cameraReady, ready, rights, doors) { learning = true }
                     Page.MOVES -> MovesPage(s)
-                    Page.OPTIONS -> OptionsPage(s, cameraReady) { learning = true }
+                    Page.OPTIONS -> OptionsPage(s, cameraReady, ready, rights, doors, { choosing = true }) { learning = true }
                 }
             }
             Row(Modifier.fillMaxWidth().background(paints.panel).navigationBarsPadding().selectableGroup()) {
@@ -83,18 +95,18 @@ fun Road(cameraReady: Boolean, doors: Doors) = CompositionLocalProvider(LocalLay
 }
 
 @Composable
-private fun ControlPage(scene: Scene, s: Settings, cameraReady: Boolean, ready: Boolean, doors: Doors, learn: () -> Unit) {
+private fun ControlPage(scene: Scene, s: Settings, cameraReady: Boolean, ready: Boolean, rights: Rights, doors: Doors, learn: () -> Unit) {
     val wide = LocalConfiguration.current.let { it.screenWidthDp > it.screenHeightDp }
     if (wide) Row(Modifier.fillMaxSize().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         Board(scene, s, Modifier.weight(1f).fillMaxHeight().padding(vertical = 12.dp))
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical = 12.dp)) { Controls(scene, s, cameraReady, ready, doors, learn) }
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical = 12.dp)) { Controls(scene, s, cameraReady, ready, rights, doors, learn) }
     } else BoxWithConstraints {
         val room = maxHeight
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
             Title("شاوِر", Modifier.padding(vertical = 10.dp))
             Board(scene, s, Modifier.fillMaxWidth().height((room * .46f).coerceAtLeast(250.dp)))
             Spacer(Modifier.height(14.dp))
-            Controls(scene, s, cameraReady, ready, doors, learn)
+            Controls(scene, s, cameraReady, ready, rights, doors, learn)
             Spacer(Modifier.height(16.dp))
         }
     }
@@ -175,7 +187,7 @@ private fun Board(scene: Scene, s: Settings, modifier: Modifier) {
 private fun Modifier.drawKeyline(color: Color, inset: Dp = 8.dp, radius: Dp = 19.dp, width: Dp = 3.dp) = drawBehindKeyline(color, inset, radius, width)
 
 @Composable
-private fun Controls(scene: Scene, s: Settings, cameraReady: Boolean, ready: Boolean, doors: Doors, learn: () -> Unit) {
+private fun Controls(scene: Scene, s: Settings, cameraReady: Boolean, ready: Boolean, rights: Rights, doors: Doors, learn: () -> Unit) {
     scene.trouble?.let {
         Text(
             if (it == Trouble.CAMERA) "تعذّر فتح الكاميرا الأمامية. ممكن يكون تطبيق تاني بيستخدمها: اقفله وابدأ من جديد."
@@ -201,11 +213,17 @@ private fun Controls(scene: Scene, s: Settings, cameraReady: Boolean, ready: Boo
     Spacer(Modifier.height(12.dp))
     if (!ready) {
         Panel {
+            val away by Stage.away.collectAsState()
+            val context = LocalContext.current
+            away?.let { Note("الخدمة مقفولة دلوقتي عشان ${Access.nameOf(context, it)}.", Modifier.padding(top = 4.dp)) }
             Head("إذن اللمس بدالك", Modifier.padding(top = 4.dp))
             Note("عشان الحركة تتنفّذ في يوتيوب وغيره، شاوِر محتاج خدمة إمكانية الوصول (Accessibility). الخدمة بتسحب وتلمس بس، ومش بتقرا اللي على الشاشة.", Modifier.padding(bottom = 12.dp))
-            Go("فتح إعدادات إمكانية الوصول", paints.blue, act = doors.openAccess)
-            Note("لو ظهرت رسالة «إعداد مقيّد»: من صفحة التطبيق، قائمة النقط التلاتة، «السماح بالإعدادات المقيّدة».", Modifier.padding(top = 10.dp))
-            Link("فتح صفحة التطبيق", doors.openAppPage)
+            if (rights.switch) { Go("تشغيل الخدمة", paints.blue) { doors.touch(true) }; Spacer(Modifier.height(8.dp)) }
+            else {
+                Go("فتح إعدادات إمكانية الوصول", paints.blue, act = doors.openAccess)
+                Note("لو ظهرت رسالة «إعداد مقيّد»: من صفحة التطبيق، قائمة النقط التلاتة، «السماح بالإعدادات المقيّدة».", Modifier.padding(top = 10.dp))
+                Link("فتح صفحة التطبيق", doors.openAppPage)
+            }
         }
         Spacer(Modifier.height(12.dp))
     }
@@ -269,6 +287,9 @@ private fun MovesPage(s: Settings) {
         }
         LazyVerticalGrid(GridCells.Adaptive(150.dp), contentPadding = PaddingValues(vertical = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (eye) item(span = { GridItemSpan(maxLineSpan) }) {
+                Note("الحركة الرمادي مقفولة لحد ما تختار لها أمر. ولو اخترت أمر لحركة متكررة أو طويلة، الغمزة أو رفعة الحاجب الواحدة بتستنى لحظة عشان تتأكد إنها واحدة بس.")
+            }
             items(Move.entries.filter { it.eye == eye }, key = { it.name }) { move ->
                 val act = s.acts[move] ?: Act.NONE
                 Column(
@@ -303,7 +324,7 @@ private fun MovesPage(s: Settings) {
 }
 
 @Composable
-private fun OptionsPage(s: Settings, cameraReady: Boolean, learn: () -> Unit) = Column(
+private fun OptionsPage(s: Settings, cameraReady: Boolean, ready: Boolean, rights: Rights, doors: Doors, choose: () -> Unit, learn: () -> Unit) = Column(
     Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
 ) {
     Title("الإعدادات", Modifier.padding(top = 10.dp))
@@ -325,6 +346,14 @@ private fun OptionsPage(s: Settings, cameraReady: Boolean, learn: () -> Unit) = 
             Touch.FIRM -> "الضغط محتاج الصباعين مضمومين وباقي الصوابع مفرودة، زي علامة أوكيه. مناسب لو فيه ضغط بالغلط."
         } + " مفيش أي حركة تانية بتضغط.", Modifier.padding(vertical = 8.dp))
         if (cameraReady) { Divide(); Link(if (s.gaze == null) "ضبط العين على الشاشة" else "ضبط العين من جديد", learn) }
+    }
+    Panel {
+        Head("إمكانية الوصول", Modifier.padding(vertical = 4.dp))
+        Toggle("اللمس والسحب بدالك", ready, if (ready || rights.switch) null else "التشغيل من صفحة إعدادات أندرويد") { if (it && !rights.switch) doors.openAccess() else doors.touch(it) }
+        Divide()
+        Note("القفل بيحصل من هنا على طول. " + if (rights.switch) "والتشغيل كمان، لأن إذن الكابل موجود."
+            else "والتشغيل أندرويد بيخلّيه في إيدك إنت، إلا لو إدّيت شاوِر الإذن مرة واحدة بالكابل.", Modifier.padding(top = 8.dp))
+        Link("تطبيقات بتقفل اللمس لوحده: ${s.quietApps.size}", choose)
     }
     Panel {
         Toggle("هزّة مع كل أمر", s.buzz) { Prefs.save(s.copy(buzz = it)) }

@@ -65,6 +65,9 @@ class Seer(private val context: Context) : AutoCloseable {
             down = (s("eyeLookDownLeft") + s("eyeLookDownRight")) / 2,
             brow = maxOf(s("browInnerUp"), (s("browOuterUpLeft") + s("browOuterUpRight")) / 2),
             facing = turn in .22f..0.78f,
+            frown = (s("browDownLeft") + s("browDownRight")) / 2,
+            aside = EyeOutline.aside(at),
+            straight = turn in .36f..0.64f,
         )
         return FaceSeen(eyes, signs(at, eyes, (s("eyeLookInLeft") + s("eyeLookOutRight") - s("eyeLookOutLeft") - s("eyeLookInRight")) / 2))
     }
