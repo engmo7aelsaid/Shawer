@@ -24,6 +24,17 @@ val Move.label get() = when (this) {
     Move.LOOK_UP -> "نظرة لفوق"
     Move.LOOK_DOWN -> "نظرة لتحت"
     Move.BROW_UP -> "رفع الحاجب"
+    Move.BROW_TWICE -> "رفع الحاجب مرتين"
+    Move.BROW_THRICE -> "رفع الحاجب 3 مرات"
+    Move.BROW_HOLD -> "رفع الحاجب وتثبيته ثانية"
+    Move.WINK_RIGHT_TWICE -> "غمزتين بالعين اليمين"
+    Move.WINK_LEFT_TWICE -> "غمزتين بالعين الشمال"
+    Move.WINK_RIGHT_LONG -> "غمزة طويلة بالعين اليمين"
+    Move.WINK_LEFT_LONG -> "غمزة طويلة بالعين الشمال"
+    Move.TRIPLE_BLINK -> "3 رمشات مقصودة"
+    Move.FROWN -> "تكشيرة بالحواجب"
+    Move.LOOK_RIGHT -> "نظرة لليمين"
+    Move.LOOK_LEFT -> "نظرة للشمال"
 }
 
 val Act.label get() = when (this) {

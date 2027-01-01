@@ -16,8 +16,8 @@ class ReadersTest {
     private fun moved(dx: Float, dy: Float, k: Float = .35f) =
         Hand(Hand.of(Move.PALM).joints.map { it * k + Pt(dx, dy) })
 
-    private fun eyes(vararg spans: Pair<Int, Eyes?>): List<Move> {
-        val reader = EyeReader(); val out = ArrayList<Move>(); var t = 0L
+    private fun eyes(vararg spans: Pair<Int, Eyes?>, used: Set<Move> = emptySet()): List<Move> {
+        val reader = EyeReader({ used }); val out = ArrayList<Move>(); var t = 0L
         for ((ms, e) in spans) { val end = t + ms; while (t < end) { reader.read(t, e)?.let(out::add); t += 33 } }
         return out
     }

@@ -7,6 +7,19 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Waits for an app that refuses accessibility services to be left. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- Both are given by the person, over a cable or in the settings: to turn our own service back on, and to know when that app is left. -->
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" tools:ignore="ProtectedPermissions" />
+    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
+
+    <!-- The list of apps to choose from. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
 
     <!-- The app watches through the camera, so it must not be able to go online, whatever a library asks for. -->
     <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
@@ -37,6 +50,15 @@
             android:name=".WatchService"
             android:exported="false"
             android:foregroundServiceType="camera" />
+
+        <service
+            android:name=".GuardService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Turns this app's own accessibility service back on after the person leaves an app that refuses it." />
+        </service>
 
         <service
             android:name=".PuppeteerService"

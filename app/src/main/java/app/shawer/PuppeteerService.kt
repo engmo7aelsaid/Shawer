@@ -27,6 +27,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -43,6 +45,19 @@ class PuppeteerService : AccessibilityService() {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).also { scope = it }
         instance = this
         Stage.puppeteerReady.value = true
+        stepping = false
+        Prefs.away = null; Stage.away.value = null
+        GuardService.stop(this)
+        scope.launch {
+            // The system tells us only when one of these apps opens, and nothing about any other.
+            Prefs.settings.map { it.quietApps }.distinctUntilChanged().collect { apps ->
+                serviceInfo = serviceInfo?.apply {
+                    eventTypes = if (apps.isEmpty()) 0 else AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                    packageNames = apps.ifEmpty { setOf(packageName) }.toTypedArray()
+                    notificationTimeout = 0
+                }
+            }
+        }
         scope.launch {
             combine(Stage.scene, Prefs.settings, Stage.rehearsal) { scene, s, ours -> Triple(scene, s, ours) }.collect { (scene, s, ours) ->
                 // Our own screen has the big sign.
@@ -56,7 +71,23 @@ class PuppeteerService : AccessibilityService() {
         }
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
+    private var stepping = false
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        val app = event?.packageName?.toString() ?: return
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && app in Prefs.now.quietApps) stepAside(app)
+    }
+
+    /** Turns this service off for an app that refuses it. The guard waits for that app to be left. */
+    fun stepAside(app: String) {
+        if (stepping) return
+        stepping = true
+        Prefs.away = app; Stage.away.value = app
+        // This comes first: the system lets us start it only while we are still connected.
+        GuardService.start(this)
+        disableSelf()
+    }
+
     override fun onInterrupt() = Unit
 
     /** From here on the system refuses our windows, and it comes before onDestroy. */

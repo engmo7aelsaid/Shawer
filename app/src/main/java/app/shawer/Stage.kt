@@ -29,6 +29,9 @@ object Stage {
     val scene = MutableStateFlow(Scene())
     val puppeteerReady = MutableStateFlow(false)
 
+    /** The app for which we turned our accessibility service off, until it is back on. */
+    val away = MutableStateFlow<String?>(null)
+
     val spot = MutableStateFlow<Spot?>(null)
 
     /** Gets the raw signs of the eyes during calibration. */

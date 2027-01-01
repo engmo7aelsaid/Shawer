@@ -48,6 +48,16 @@ class SeerTest {
         val e = eyes(photo("portrait"))
         assertNotNull(e); assertTrue("$e", e!!.facing && e.shutLeft < .5f && e.shutRight < .5f)
     }
+    /** A calm face sets off none of the newer moves, and mirroring it swaps the side it looks to. */
+    @Test fun calmFaceLooksAhead() {
+        val e = eyes(photo("portrait"))!!; val m = eyes(photo("portrait", flip = true))!!
+        android.util.Log.i("ShawerTest", "calm $e mirrored $m")
+        assertTrue("$e", kotlin.math.abs(e.aside) < .4f && e.brow < .4f)
+        assertEquals(e.aside, -m.aside, .2f)
+        // Three seconds of that face.
+        val all = Move.entries.filter { it.eye }.toSet(); val reader = app.shawer.core.EyeReader({ all })
+        assertEquals(emptyList<Move>(), (0L..3000L step 33).mapNotNull { reader.read(it, e) })
+    }
     /** Someone facing the camera has their right eye on the left of the unmirrored picture. */
     @Test fun rightEyePointsAreThePersonsRight() {
         val o = FaceLandmarker.FaceLandmarkerOptions.builder()
